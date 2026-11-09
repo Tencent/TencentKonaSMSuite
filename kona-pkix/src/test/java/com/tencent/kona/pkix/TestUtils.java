@@ -1,8 +1,30 @@
+/*
+ * Copyright (C) 2022, 2024, Tencent. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License version 2 only, as
+ * published by the Free Software Foundation.
+ *
+ * This code is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * version 2 for more details (a copy is included in the LICENSE file that
+ * accompanied this code).
+ *
+ * You should have received a copy of the GNU General Public License version
+ * 2 along with this work; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
 package com.tencent.kona.pkix;
 
 import com.tencent.kona.crypto.CryptoInsts;
+import com.tencent.kona.crypto.CryptoUtils;
 import com.tencent.kona.crypto.KonaCryptoProvider;
 import com.tencent.kona.javax.crypto.EncryptedPrivateKeyInfo;
+import com.tencent.kona.pkix.process.OutputAnalyzer;
+import com.tencent.kona.pkix.process.ProcessTools;
 
 import javax.crypto.Cipher;
 import javax.crypto.SecretKeyFactory;
@@ -34,7 +56,9 @@ import java.security.interfaces.ECPrivateKey;
 import java.security.interfaces.RSAPrivateKey;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
+import java.util.Comparator;
 import java.util.List;
 import java.util.StringJoiner;
 import java.util.concurrent.Callable;
@@ -48,6 +72,10 @@ import java.util.concurrent.Future;
  */
 public class TestUtils {
 
+    private static final String JAVA_HOME = System.getProperty("java.home");
+    private static final String JAVA
+            = String.join(File.separator, JAVA_HOME, "bin", "java");
+
     public static final String PROVIDER = PKIXInsts.PROV_NAME;
 
     private static final String BEGIN = "-----BEGIN";
@@ -56,9 +84,20 @@ public class TestUtils {
     private static final Path TEST_RES_PATH
             = Paths.get("src/test/resources");
 
+    private static final String CLASSPATH = System.getProperty("test.classpath");
+    private static final List<String> JDK11_OPTIONS = Arrays.asList(
+            "--add-exports", "java.base/jdk.internal.misc=ALL-UNNAMED");
+    private static final List<String> JDK17_OPTIONS = Arrays.asList(
+            "--add-exports", "java.base/jdk.internal.access=ALL-UNNAMED");
+
     public static void addProviders() {
-        Security.addProvider(new KonaCryptoProvider());
-        Security.addProvider(new KonaPKIXProvider());
+        Security.addProvider(CryptoInsts.PROV);
+        Security.addProvider(KonaPKIXProvider.instance());
+    }
+
+    public static void insertProvidersAtTop() {
+        Security.insertProviderAt(CryptoInsts.PROV, 1);
+        Security.insertProviderAt(KonaPKIXProvider.instance(), 1);
     }
 
     public static Path resFilePath(String resource) {
@@ -215,29 +254,13 @@ public class TestUtils {
                 "EC", keyStr(encryptedKeyFileName), passphrase);
     }
 
-    public static PrivateKey encryptedECPrivateKeyAsFile(
-            String pbeAlg, String keyAlg, String encryptedKeyFileName,
-            String passphrase) throws Exception {
-        return encryptedPrivateKey(
-                pbeAlg, keyAlg, keyStr(encryptedKeyFileName), passphrase);
-    }
-
-    public static PrivateKey encryptedPrivateKey(
+    private static PrivateKey encryptedPrivateKey(
             String keyAlg, String encryptedKeyPEM, String passphrase)
-            throws Exception {
-        // It cannot get SecretKeyFactory by EncryptedPrivateKeyInfo::getAlgName
-        // with OID 1.2.840.113549.1.5.13 due to JDK-8226824. So it has to apply
-        // the algorithm PBEWithHmacSHA256AndAES_256 explicitly.
-        return encryptedPrivateKey("PBEWithHmacSHA256AndAES_256",
-                keyAlg, encryptedKeyPEM, passphrase);
-    }
-
-    public static PrivateKey encryptedPrivateKey(
-            String pbeAlg, String keyAlg, String encryptedKeyPEM, String passphrase)
             throws Exception {
         EncryptedPrivateKeyInfo encryptedPrivateKeyInfo
                 = new EncryptedPrivateKeyInfo(
                         Base64.getMimeDecoder().decode(encryptedKeyPEM));
+        String pbeAlg = encryptedPrivateKeyInfo.getAlgName();
         AlgorithmParameters params = encryptedPrivateKeyInfo.getAlgParameters();
 
         SecretKeyFactory pbeKeyFactory = SecretKeyFactory.getInstance(pbeAlg);
@@ -289,7 +312,7 @@ public class TestUtils {
     public static KeyStore trustStore(String[] aliases, String[] certStrs)
             throws KeyStoreException, CertificateException, IOException,
             NoSuchAlgorithmException, NoSuchProviderException {
-        KeyStore keyStore = PKIXInsts.getKeyStore("PKCS12");
+        KeyStore keyStore = KeyStore.getInstance("PKCS12", PROVIDER);
         keyStore.load(null, null);
 
         for (int i = 0; i < aliases.length; i++) {
@@ -301,7 +324,7 @@ public class TestUtils {
 
     public static KeyStore keyStore(String alias, String keyStr,
             char[] password, String[] certStrs) throws Exception {
-        KeyStore keyStore = PKIXInsts.getKeyStore("PKCS12");;
+        KeyStore keyStore = KeyStore.getInstance("PKCS12", PROVIDER);
         keyStore.load(null, null);
 
         keyStore.setKeyEntry(
@@ -320,29 +343,6 @@ public class TestUtils {
         } catch (IOException e) {
             throw new RuntimeException("Get free port failed!", e);
         }
-    }
-
-    public static void checkThrowable(Class<? extends Throwable> throwableClass,
-                                      Executable executable,
-                                      boolean requiredExpectedException) {
-        try {
-            executable.execute();
-            if (requiredExpectedException) {
-                throw new AssertionError("Expected exception did not raise");
-            } else {
-                System.out.println("Expected exception did not raise, " +
-                        "though that's not a matter");
-            }
-        } catch(Throwable e) {
-            if (!throwableClass.isInstance(e)) {
-                throw new AssertionError("Unexpected exception: ", e);
-            }
-        }
-    }
-
-    public static void checkThrowable(Class<? extends Throwable> throwableClass,
-                                      Executable executable) {
-        checkThrowable(throwableClass, executable, true);
     }
 
     public static void repeatTaskParallelly(Callable<Void> task, int count)
@@ -388,5 +388,61 @@ public class TestUtils {
     public interface Executable {
 
         void execute() throws Exception;
+    }
+
+    public static OutputAnalyzer java(Class<?> clazz, List<String> args)
+            throws Throwable {
+        return java(null, clazz, args);
+    }
+
+    public static OutputAnalyzer java(List<String> jvmOptions, Class<?> clazz,
+            List<String> args) throws Throwable {
+        List<String> allJVMOptions = new ArrayList<>();
+
+        if (jvmOptions != null && !jvmOptions.isEmpty()) {
+            allJVMOptions.addAll(jvmOptions);
+        }
+
+        if (CryptoUtils.isJdk11()) {
+            allJVMOptions.addAll(JDK11_OPTIONS);
+        } else if (CryptoUtils.isJdk17() || CryptoUtils.isJdk21()) {
+            allJVMOptions.addAll(JDK17_OPTIONS);
+        }
+
+        return createProcessBuilder(
+                Paths.get(JAVA), allJVMOptions, CLASSPATH, clazz, args);
+    }
+
+    private static OutputAnalyzer createProcessBuilder(Path javaPath,
+            List<String> jvmOptions, String classpath, Class<?> clazz,
+            List<String> arguments) throws Throwable {
+        List<String> cmds = new ArrayList<>();
+        cmds.add(javaPath.toString());
+
+        if (jvmOptions != null && !jvmOptions.isEmpty()) {
+            cmds.addAll(jvmOptions);
+        }
+
+        cmds.add("-cp");
+        cmds.add(classpath);
+
+        cmds.add(clazz.getName());
+
+        if (arguments != null && !arguments.isEmpty()) {
+            cmds.addAll(arguments);
+        }
+
+        return ProcessTools.executeProcess(cmds.toArray(new String[0]));
+    }
+
+    public static void deleteDirIfExists(Path dir) throws IOException {
+        if (!Files.exists(dir)) {
+            return;
+        }
+
+        Files.walk(dir)
+                .sorted(Comparator.reverseOrder())
+                .map(Path::toFile)
+                .forEach(File::delete);
     }
 }

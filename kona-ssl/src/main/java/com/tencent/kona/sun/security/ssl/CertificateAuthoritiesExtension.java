@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2020, 2022, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2020, 2023, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -33,18 +33,21 @@ import java.util.*;
 import javax.net.ssl.SSLProtocolException;
 import javax.security.auth.x500.X500Principal;
 
+import com.tencent.kona.sun.security.ssl.SSLExtension.ExtensionConsumer;
+import com.tencent.kona.sun.security.ssl.SSLExtension.SSLExtensionSpec;
+
 /**
  * Pack of the "certificate_authorities" extensions.
  */
 final class CertificateAuthoritiesExtension {
     static final HandshakeProducer chNetworkProducer =
             new CHCertificateAuthoritiesProducer();
-    static final SSLExtension.ExtensionConsumer chOnLoadConsumer =
+    static final ExtensionConsumer chOnLoadConsumer =
             new CHCertificateAuthoritiesConsumer();
 
     static final HandshakeProducer crNetworkProducer =
             new CRCertificateAuthoritiesProducer();
-    static final SSLExtension.ExtensionConsumer crOnLoadConsumer =
+    static final ExtensionConsumer crOnLoadConsumer =
             new CRCertificateAuthoritiesConsumer();
 
     static final SSLStringizer ssStringizer =
@@ -53,7 +56,7 @@ final class CertificateAuthoritiesExtension {
     /**
      * The "certificate_authorities" extension.
      */
-    static final class CertificateAuthoritiesSpec implements SSLExtension.SSLExtensionSpec {
+    static final class CertificateAuthoritiesSpec implements SSLExtensionSpec {
         final List<byte[]> authorities;     // certificate authorities
 
         private CertificateAuthoritiesSpec(List<byte[]> authorities) {
@@ -119,8 +122,11 @@ final class CertificateAuthoritiesExtension {
             return authorities;
         }
 
+        // This method will throw IllegalArgumentException if the
+        // X500Principal cannot be parsed.
         X500Principal[] getAuthorities() {
             X500Principal[] principals = new X500Principal[authorities.size()];
+
             int i = 0;
             for (byte[] encoded : authorities) {
                 principals[i++] = new X500Principal(encoded);
@@ -135,8 +141,12 @@ final class CertificateAuthoritiesExtension {
                 "\"certificate authorities\": '['\n{0}']'", Locale.ENGLISH);
             StringBuilder builder = new StringBuilder(512);
             for (byte[] encoded : authorities) {
-                X500Principal principal = new X500Principal(encoded);
-                builder.append(principal.toString());
+                try {
+                    X500Principal principal = new X500Principal(encoded);
+                    builder.append(principal.toString());
+                } catch (IllegalArgumentException iae) {
+                    builder.append("unparseable distinguished name: " + iae);
+                }
                 builder.append("\n");
             }
             Object[] messageFields = {
@@ -243,7 +253,7 @@ final class CertificateAuthoritiesExtension {
      * the ClientHello handshake message.
      */
     private static final
-        class CHCertificateAuthoritiesConsumer implements SSLExtension.ExtensionConsumer {
+        class CHCertificateAuthoritiesConsumer implements ExtensionConsumer {
 
         // Prevent instantiation of this class.
         private CHCertificateAuthoritiesConsumer() {
@@ -274,7 +284,13 @@ final class CertificateAuthoritiesExtension {
                     new CertificateAuthoritiesSpec(shc, buffer);
 
             // Update the context.
-            shc.peerSupportedAuthorities = spec.getAuthorities();
+            try {
+                shc.peerSupportedAuthorities = spec.getAuthorities();
+            } catch (IllegalArgumentException iae) {
+                shc.conContext.fatal(Alert.DECODE_ERROR, "The distinguished " +
+                        "names of the peer's certificate authorities could " +
+                        "not be parsed", iae);
+            }
             shc.handshakeExtensions.put(
                     SSLExtension.CH_CERTIFICATE_AUTHORITIES, spec);
 
@@ -364,7 +380,7 @@ final class CertificateAuthoritiesExtension {
      * the CertificateRequest handshake message.
      */
     private static final
-        class CRCertificateAuthoritiesConsumer implements SSLExtension.ExtensionConsumer {
+        class CRCertificateAuthoritiesConsumer implements ExtensionConsumer {
 
         // Prevent instantiation of this class.
         private CRCertificateAuthoritiesConsumer() {
@@ -395,7 +411,13 @@ final class CertificateAuthoritiesExtension {
                     new CertificateAuthoritiesSpec(chc, buffer);
 
             // Update the context.
-            chc.peerSupportedAuthorities = spec.getAuthorities();
+            try {
+                chc.peerSupportedAuthorities = spec.getAuthorities();
+            } catch (IllegalArgumentException iae) {
+                chc.conContext.fatal(Alert.DECODE_ERROR, "The distinguished " +
+                        "names of the peer's certificate authorities could " +
+                        "not be parsed", iae);
+            }
             chc.handshakeExtensions.put(
                     SSLExtension.CR_CERTIFICATE_AUTHORITIES, spec);
 

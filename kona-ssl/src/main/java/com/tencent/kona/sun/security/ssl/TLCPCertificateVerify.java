@@ -1,7 +1,30 @@
+/*
+ * Copyright (c) 2015, 2022, Oracle and/or its affiliates. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License version 2 only, as
+ * published by the Free Software Foundation.  Oracle designates this
+ * particular file as subject to the "Classpath" exception as provided
+ * by Oracle in the LICENSE file that accompanied this code.
+ *
+ * This code is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * version 2 for more details (a copy is included in the LICENSE file that
+ * accompanied this code).
+ *
+ * You should have received a copy of the GNU General Public License version
+ * 2 along with this work; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ *
+ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
+ * or visit www.oracle.com if you need additional information or have any
+ * questions.
+ */
+
 package com.tencent.kona.sun.security.ssl;
 
-import com.tencent.kona.crypto.spec.SM2SignatureParameterSpec;
-import com.tencent.kona.crypto.util.Constants;
 import com.tencent.kona.pkix.PKIXUtils;
 import com.tencent.kona.sun.security.util.HexDumpEncoder;
 
@@ -12,9 +35,12 @@ import java.security.InvalidKeyException;
 import java.security.NoSuchAlgorithmException;
 import java.security.Signature;
 import java.security.SignatureException;
-import java.security.interfaces.ECPublicKey;
 import java.text.MessageFormat;
 import java.util.Locale;
+
+import com.tencent.kona.sun.security.ssl.SSLHandshake.HandshakeMessage;
+import com.tencent.kona.sun.security.ssl.TLCPAuthentication.TLCPCredentials;
+import com.tencent.kona.sun.security.ssl.TLCPAuthentication.TLCPPossession;
 
 final class TLCPCertificateVerify {
 
@@ -24,32 +50,25 @@ final class TLCPCertificateVerify {
             = new TLCPCertificateVerifyProducer();
 
     private static final class TLCPCertificateVerifyMessage
-            extends SSLHandshake.HandshakeMessage {
-
-        // the signature algorithm
-        private final SignatureScheme signatureScheme;
+            extends HandshakeMessage {
 
         // signature bytes
         private final byte[] signature;
 
         TLCPCertificateVerifyMessage(HandshakeContext context,
-                                     TLCPAuthentication.TLCPPossession tlcpPossession)
+                                     TLCPPossession tlcpPossession)
                 throws IOException {
             super(context);
 
             // This happens in client side only.
             ClientHandshakeContext chc = (ClientHandshakeContext) context;
 
-            signatureScheme = chc.negotiatedProtocol.isTLS12()
-                    ? SignatureScheme.SM2SIG_SM3
-                    : null;
-
             byte[] temporary;
             try {
                 Signature signer = SignatureScheme.SM2SIG_SM3.getSigner(
                         tlcpPossession.popSignPrivateKey,
-                        new SM2SignatureParameterSpec(Constants.defaultId(),
-                                (ECPublicKey) tlcpPossession.popSignPublicKey));
+                        tlcpPossession.popSignPublicKey,
+                        false);
                 signer.update(chc.handshakeHash.archived());
                 temporary = signer.sign();
             } catch (SignatureException se) {
@@ -73,37 +92,16 @@ final class TLCPCertificateVerify {
             //     opaque signature<0..2^16-1>;
             // } DigitallySigned;
 
-            int minLen = shc.negotiatedProtocol.isTLS12() ? 4 : 2;
-            if (m.remaining() < 4) {
+            if (m.remaining() < 2) {
                 throw shc.conContext.fatal(Alert.ILLEGAL_PARAMETER,
                         "Invalid CertificateVerify message: no sufficient data");
             }
 
-            if (shc.negotiatedProtocol.isTLS12()) {
-                // SignatureAndHashAlgorithm algorithm
-                int ssid = Record.getInt16(m);
-                this.signatureScheme = SignatureScheme.valueOf(ssid);
-                if (signatureScheme == null) {
-                    throw shc.conContext.fatal(Alert.HANDSHAKE_FAILURE,
-                            "Invalid signature algorithm (" + ssid +
-                                    ") used in CertificateVerify handshake message");
-                }
-
-                if (!shc.localSupportedSignAlgs.contains(signatureScheme)) {
-                    throw shc.conContext.fatal(Alert.HANDSHAKE_FAILURE,
-                            "Unsupported signature algorithm (" +
-                                    signatureScheme.name +
-                                    ") used in CertificateVerify handshake message");
-                }
-            } else {
-                this.signatureScheme = null;
-            }
-
             // read and verify the signature
-            TLCPAuthentication.TLCPCredentials tlcpCredentials = null;
+            TLCPCredentials tlcpCredentials = null;
             for (SSLCredentials cd : shc.handshakeCredentials) {
-                if (cd instanceof TLCPAuthentication.TLCPCredentials) {
-                    tlcpCredentials = (TLCPAuthentication.TLCPCredentials) cd;
+                if (cd instanceof TLCPCredentials) {
+                    tlcpCredentials = (TLCPCredentials) cd;
                     break;
                 }
             }
@@ -124,10 +122,7 @@ final class TLCPCertificateVerify {
 
             try {
                 Signature signer = SignatureScheme.SM2SIG_SM3.getVerifier(
-                        tlcpCredentials.popSignPublicKey,
-                        new SM2SignatureParameterSpec(
-                                Constants.defaultId(),
-                                (ECPublicKey) tlcpCredentials.popSignPublicKey));
+                        tlcpCredentials.popSignPublicKey);
 
                 signer.update(shc.handshakeHash.archived());
                 if (!signer.verify(signature)) {
@@ -137,9 +132,8 @@ final class TLCPCertificateVerify {
             } catch (NoSuchAlgorithmException |
                     InvalidAlgorithmParameterException nsae) {
                 throw shc.conContext.fatal(Alert.INTERNAL_ERROR,
-                        "Unsupported signature algorithm (" +
-                                signatureScheme.name +
-                                ") used in CertificateVerify handshake message", nsae);
+                        "Unsupported signature algorithm (sm2sig_sm3)" +
+                                "used in CertificateVerify handshake message", nsae);
             } catch (InvalidKeyException | SignatureException ikse) {
                 throw shc.conContext.fatal(Alert.HANDSHAKE_FAILURE,
                         "Cannot verify CertificateVerify signature", ikse);
@@ -153,19 +147,11 @@ final class TLCPCertificateVerify {
 
         @Override
         public int messageLength() {
-            if (signatureScheme != null) {
-                //  2: signature algorithm
-                // +2: length of signature
-                return 4 + signature.length;
-            }
             return 2 + signature.length;
         }
 
         @Override
         public void send(HandshakeOutStream hos) throws IOException {
-            if (signatureScheme != null) {
-                hos.putInt16(signatureScheme.id);
-            }
             hos.putBytes16(signature);
         }
 
@@ -173,16 +159,15 @@ final class TLCPCertificateVerify {
         public String toString() {
             MessageFormat messageFormat = new MessageFormat(
                     "\"CertificateVerify\": '{'\n" +
-                            "  \"signature algorithm\": {0}\n" +
+                            "  \"signature algorithm\": sm2sig_sm3\n" +
                             "  \"signature\": '{'\n" +
-                            "{1}\n" +
+                            "{0}\n" +
                             "  '}'\n" +
                             "'}'",
                     Locale.ENGLISH);
 
             HexDumpEncoder hexEncoder = new HexDumpEncoder();
             Object[] messageFields = {
-                    signatureScheme != null ? signatureScheme.name : "",
                     Utilities.indent(
                             hexEncoder.encodeBuffer(signature), "    ")
             };
@@ -200,14 +185,14 @@ final class TLCPCertificateVerify {
 
         @Override
         public byte[] produce(ConnectionContext context,
-                SSLHandshake.HandshakeMessage message) throws IOException {
+                HandshakeMessage message) throws IOException {
             // The producing happens in client side only.
             ClientHandshakeContext chc = (ClientHandshakeContext)context;
 
-            TLCPAuthentication.TLCPPossession tlcpPossession = null;
+            TLCPPossession tlcpPossession = null;
             for (SSLPossession possession : chc.handshakePossessions) {
-                if (possession instanceof TLCPAuthentication.TLCPPossession) {
-                    tlcpPossession = (TLCPAuthentication.TLCPPossession)possession;
+                if (possession instanceof TLCPPossession) {
+                    tlcpPossession = (TLCPPossession)possession;
                     break;
                 }
             }

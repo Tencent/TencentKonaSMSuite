@@ -1,3 +1,23 @@
+/*
+ * Copyright (C) 2022, 2023, Tencent. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation. Tencent designates
+ * this particular file as subject to the "Classpath" exception as provided
+ * in the LICENSE file that accompanied this code.
+ *
+ * This code is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License version 2 for more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program; if not, write to the Free Software Foundation, Inc.,
+ * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
 package com.tencent.kona.sun.security.ssl;
 
 import java.io.IOException;
@@ -63,32 +83,36 @@ enum TLCPKeyAgreement implements SSLKeyAgreement {
         if (handshakeContext.sslConfig.isClientMode) {
             switch (this) {
                 case SM2:
-                    return new Map.Entry[] {
-                        new SimpleImmutableEntry<>(
-                            SSLHandshake.CLIENT_KEY_EXCHANGE.id,
-                            SM2ClientKeyExchange.sm2HandshakeProducer)};
+                    return (Map.Entry<Byte,
+                            HandshakeProducer>[]) new Map.Entry[] {
+                            new SimpleImmutableEntry<>(
+                                    SSLHandshake.CLIENT_KEY_EXCHANGE.id,
+                                    SM2ClientKeyExchange.sm2HandshakeProducer)};
                 case SM2E:
-                    return new Map.Entry[] {
-                        new SimpleImmutableEntry<>(
-                            SSLHandshake.CLIENT_KEY_EXCHANGE.id,
-                            SM2EClientKeyExchange.sm2eHandshakeProducer)};
+                    return (Map.Entry<Byte,
+                            HandshakeProducer>[]) new Map.Entry[] {
+                            new SimpleImmutableEntry<>(
+                                    SSLHandshake.CLIENT_KEY_EXCHANGE.id,
+                                    SM2EClientKeyExchange.sm2eHandshakeProducer)};
             }
         } else {
             switch (this) {
                 case SM2:
-                    return new Map.Entry[] {
-                        new SimpleImmutableEntry<>(
-                            SSLHandshake.SERVER_KEY_EXCHANGE.id,
-                            SM2ServerKeyExchange.sm2HandshakeProducer)};
+                    return (Map.Entry<Byte,
+                            HandshakeProducer>[]) new Map.Entry[] {
+                            new SimpleImmutableEntry<>(
+                                    SSLHandshake.SERVER_KEY_EXCHANGE.id,
+                                    SM2ServerKeyExchange.sm2HandshakeProducer)};
                 case SM2E:
-                    return new Map.Entry[] {
-                        new SimpleImmutableEntry<>(
-                            SSLHandshake.SERVER_KEY_EXCHANGE.id,
-                            SM2EServerKeyExchange.sm2eHandshakeProducer)};
+                    return (Map.Entry<Byte,
+                            HandshakeProducer>[]) new Map.Entry[] {
+                            new SimpleImmutableEntry<>(
+                                    SSLHandshake.SERVER_KEY_EXCHANGE.id,
+                                    SM2EServerKeyExchange.sm2eHandshakeProducer)};
             }
         }
 
-        return new Map.Entry[0];
+        return (Map.Entry<Byte, HandshakeProducer>[]) (new Map.Entry[0]);
     }
 
     @Override
@@ -102,31 +126,35 @@ enum TLCPKeyAgreement implements SSLKeyAgreement {
         if (handshakeContext.sslConfig.isClientMode) {
             switch (this) {
                 case SM2:
-                    return new Map.Entry[] {
-                        new SimpleImmutableEntry<>(
-                            SSLHandshake.SERVER_KEY_EXCHANGE.id,
-                            SM2ServerKeyExchange.sm2HandshakeConsumer)};
+                    return (Map.Entry<Byte,
+                            SSLConsumer>[]) new Map.Entry[] {
+                            new SimpleImmutableEntry<>(
+                                    SSLHandshake.SERVER_KEY_EXCHANGE.id,
+                                    SM2ServerKeyExchange.sm2HandshakeConsumer)};
                 case SM2E:
-                    return new Map.Entry[] {
-                        new SimpleImmutableEntry<>(
-                            SSLHandshake.SERVER_KEY_EXCHANGE.id,
-                            SM2EServerKeyExchange.sm2eHandshakeConsumer)};
+                    return (Map.Entry<Byte,
+                            SSLConsumer>[]) new Map.Entry[] {
+                            new SimpleImmutableEntry<>(
+                                    SSLHandshake.SERVER_KEY_EXCHANGE.id,
+                                    SM2EServerKeyExchange.sm2eHandshakeConsumer)};
             }
         } else {
             switch (this) {
                 case SM2:
-                    return new Map.Entry[] {
-                        new SimpleImmutableEntry<>(
-                            SSLHandshake.CLIENT_KEY_EXCHANGE.id,
-                            SM2ClientKeyExchange.sm2HandshakeConsumer)};
+                    return (Map.Entry<Byte,
+                            SSLConsumer>[]) new Map.Entry[] {
+                            new SimpleImmutableEntry<>(
+                                    SSLHandshake.CLIENT_KEY_EXCHANGE.id,
+                                    SM2ClientKeyExchange.sm2HandshakeConsumer)};
                 case SM2E:
-                    return new Map.Entry[] {
-                        new SimpleImmutableEntry<>(
-                            SSLHandshake.CLIENT_KEY_EXCHANGE.id,
-                            SM2EClientKeyExchange.sm2eHandshakeConsumer)};
+                    return (Map.Entry<Byte,
+                            SSLConsumer>[]) new Map.Entry[] {
+                            new SimpleImmutableEntry<>(
+                                    SSLHandshake.CLIENT_KEY_EXCHANGE.id,
+                                    SM2EClientKeyExchange.sm2eHandshakeConsumer)};
             }
         }
 
-        return new Map.Entry[0];
+        return (Map.Entry<Byte, SSLConsumer>[])(new Map.Entry[0]);
     }
 }

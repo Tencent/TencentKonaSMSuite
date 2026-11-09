@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2015, 2020, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2015, 2025, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -28,19 +28,21 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.security.*;
 import java.text.MessageFormat;
-import java.util.List;
-import java.util.ArrayList;
-import java.util.Locale;
-import java.util.Collection;
+import java.util.*;
 import javax.crypto.Mac;
 import javax.crypto.SecretKey;
 import javax.net.ssl.SSLPeerUnverifiedException;
 import javax.net.ssl.SSLProtocolException;
 
 import com.tencent.kona.crypto.CryptoInsts;
+import com.tencent.kona.sun.security.ssl.ClientHello.ClientHelloMessage;
+import com.tencent.kona.sun.security.ssl.SSLExtension.ExtensionConsumer;
+import com.tencent.kona.sun.security.ssl.SSLExtension.SSLExtensionSpec;
 import com.tencent.kona.sun.security.ssl.SSLHandshake.HandshakeMessage;
 import com.tencent.kona.sun.security.ssl.SessionTicketExtension.SessionTicketSpec;
 import com.tencent.kona.sun.security.util.HexDumpEncoder;
+
+import static com.tencent.kona.sun.security.ssl.SignatureScheme.CERTIFICATE_SCOPE;
 
 /**
  * Pack of the "pre_shared_key" extension.
@@ -48,20 +50,20 @@ import com.tencent.kona.sun.security.util.HexDumpEncoder;
 final class PreSharedKeyExtension {
     static final HandshakeProducer chNetworkProducer =
             new CHPreSharedKeyProducer();
-    static final SSLExtension.ExtensionConsumer chOnLoadConsumer =
+    static final ExtensionConsumer chOnLoadConsumer =
             new CHPreSharedKeyConsumer();
     static final HandshakeAbsence chOnLoadAbsence =
             new CHPreSharedKeyOnLoadAbsence();
     static final HandshakeConsumer chOnTradeConsumer =
             new CHPreSharedKeyUpdate();
-    static final HandshakeAbsence chOnTradAbsence =
+    static final HandshakeAbsence chOnTradeAbsence =
             new CHPreSharedKeyOnTradeAbsence();
     static final SSLStringizer chStringizer =
             new CHPreSharedKeyStringizer();
 
     static final HandshakeProducer shNetworkProducer =
             new SHPreSharedKeyProducer();
-    static final SSLExtension.ExtensionConsumer shOnLoadConsumer =
+    static final ExtensionConsumer shOnLoadConsumer =
             new SHPreSharedKeyConsumer();
     static final HandshakeAbsence shOnLoadAbsence =
             new SHPreSharedKeyAbsence();
@@ -94,7 +96,7 @@ final class PreSharedKeyExtension {
     }
 
     private static final
-            class CHPreSharedKeySpec implements SSLExtension.SSLExtensionSpec {
+            class CHPreSharedKeySpec implements SSLExtensionSpec {
         final List<PskIdentity> identities;
         final List<byte[]> binders;
 
@@ -266,7 +268,7 @@ final class PreSharedKeyExtension {
     }
 
     private static final
-            class SHPreSharedKeySpec implements SSLExtension.SSLExtensionSpec {
+            class SHPreSharedKeySpec implements SSLExtensionSpec {
         final int selectedIdentity;
 
         SHPreSharedKeySpec(int selectedIdentity) {
@@ -322,7 +324,7 @@ final class PreSharedKeyExtension {
     }
 
     private static final
-            class CHPreSharedKeyConsumer implements SSLExtension.ExtensionConsumer {
+            class CHPreSharedKeyConsumer implements ExtensionConsumer {
         // Prevent instantiation of this class.
         private CHPreSharedKeyConsumer() {
             // blank
@@ -332,7 +334,7 @@ final class PreSharedKeyExtension {
         public void consume(ConnectionContext context,
                             HandshakeMessage message,
                             ByteBuffer buffer) throws IOException {
-            ClientHello.ClientHelloMessage clientHello = (ClientHello.ClientHelloMessage) message;
+            ClientHelloMessage clientHello = (ClientHelloMessage) message;
             ServerHandshakeContext shc = (ServerHandshakeContext)context;
             // Is it a supported and enabled extension?
             if (!shc.sslConfig.isAvailable(SSLExtension.CH_PRE_SHARED_KEY)) {
@@ -423,8 +425,8 @@ final class PreSharedKeyExtension {
         }
     }
 
-    private static boolean canRejoin(ClientHello.ClientHelloMessage clientHello,
-                                     ServerHandshakeContext shc, SSLSessionImpl s) {
+    private static boolean canRejoin(ClientHelloMessage clientHello,
+            ServerHandshakeContext shc, SSLSessionImpl s) {
 
         boolean result = s.isRejoinable() && (s.getPreSharedKey() != null);
 
@@ -436,17 +438,6 @@ final class PreSharedKeyExtension {
                 SSLLogger.finest("Can't resume, incorrect protocol version");
             }
             result = false;
-        }
-
-        // Make sure that the server handshake context's localSupportedSignAlgs
-        // field is populated.  This is particularly important when
-        // client authentication was used in an initial session, and it is
-        // now being resumed.
-        if (shc.localSupportedSignAlgs == null) {
-            shc.localSupportedSignAlgs =
-                    SignatureScheme.getSupportedAlgorithms(
-                            shc.sslConfig,
-                            shc.algorithmConstraints, shc.activeProtocols);
         }
 
         // Validate the required client authentication.
@@ -464,11 +455,13 @@ final class PreSharedKeyExtension {
                 result = false;
             }
 
-            // Make sure the list of supported signature algorithms matches
+            // Make sure the list of supported signature algorithms matches.
+            // HandshakeContext's localSupportedCertSignAlgs has been already
+            // updated when we set the negotiated protocol.
             Collection<SignatureScheme> sessionSigAlgs =
                 s.getLocalSupportedSignatureSchemes();
             if (result &&
-                !shc.localSupportedSignAlgs.containsAll(sessionSigAlgs)) {
+                !shc.localSupportedCertSignAlgs.containsAll(sessionSigAlgs)) {
 
                 if (SSLLogger.isOn && SSLLogger.isOn("ssl,handshake")) {
                     SSLLogger.fine("Can't resume. Session uses different " +
@@ -543,7 +536,7 @@ final class PreSharedKeyExtension {
             // skip the type and length
             messageBuf.position(4);
             // read to find the beginning of the binders
-            ClientHello.ClientHelloMessage.readPartial(shc.conContext, messageBuf);
+            ClientHelloMessage.readPartial(shc.conContext, messageBuf);
             int length = messageBuf.position();
             messageBuf.position(0);
             pskBinderHash.receive(messageBuf, length);
@@ -573,11 +566,11 @@ final class PreSharedKeyExtension {
     // Class that produces partial messages used to compute binder hash
     static final class PartialClientHelloMessage extends HandshakeMessage {
 
-        private final ClientHello.ClientHelloMessage msg;
+        private final ClientHelloMessage msg;
         private final CHPreSharedKeySpec psk;
 
         PartialClientHelloMessage(HandshakeContext ctx,
-                                  ClientHello.ClientHelloMessage msg,
+                                  ClientHelloMessage msg,
                                   CHPreSharedKeySpec psk) {
             super(ctx);
 
@@ -662,7 +655,7 @@ final class PreSharedKeyExtension {
             // Make sure the list of supported signature algorithms matches
             Collection<SignatureScheme> sessionSigAlgs =
                 chc.resumingSession.getLocalSupportedSignatureSchemes();
-            if (!chc.localSupportedSignAlgs.containsAll(sessionSigAlgs)) {
+            if (!chc.localSupportedCertSignAlgs.containsAll(sessionSigAlgs)) {
                 if (SSLLogger.isOn && SSLLogger.isOn("ssl,handshake")) {
                     SSLLogger.fine("Existing session uses different " +
                         "signature algorithms");
@@ -697,11 +690,13 @@ final class PreSharedKeyExtension {
             //The session cannot be used again. Remove it from the cache.
             SSLSessionContextImpl sessionCache = (SSLSessionContextImpl)
                 chc.sslContext.engineGetClientSessionContext();
-            sessionCache.remove(chc.resumingSession.getSessionId());
+            sessionCache.remove(chc.resumingSession.getSessionId(), true);
 
             if (SSLLogger.isOn && SSLLogger.isOn("ssl,handshake")) {
                 SSLLogger.fine(
                     "Found resumable session. Preparing PSK message.");
+                SSLLogger.fine(
+                        "MultiNST PSK (Client): " + Utilities.toHexString(Arrays.copyOf(chc.pskIdentity, 16)));
             }
 
             List<PskIdentity> identities = new ArrayList<>();
@@ -713,7 +708,7 @@ final class PreSharedKeyExtension {
 
             SecretKey binderKey =
                     deriveBinderKey(chc, psk, chc.resumingSession);
-            ClientHello.ClientHelloMessage clientHello = (ClientHello.ClientHelloMessage)message;
+            ClientHelloMessage clientHello = (ClientHelloMessage)message;
             CHPreSharedKeySpec pskPrototype = createPskPrototype(
                 chc.resumingSession.getSuite().hashAlg.hashLength, identities);
             HandshakeHash pskBinderHash = chc.handshakeHash.copy();
@@ -759,7 +754,7 @@ final class PreSharedKeyExtension {
     private static byte[] computeBinder(
             HandshakeContext context, SecretKey binderKey,
             HandshakeHash hash, SSLSessionImpl session,
-            HandshakeContext ctx, ClientHello.ClientHelloMessage hello,
+            HandshakeContext ctx, ClientHelloMessage hello,
             CHPreSharedKeySpec pskPrototype) throws IOException {
 
         PartialClientHelloMessage partialMsg =
@@ -872,7 +867,7 @@ final class PreSharedKeyExtension {
     }
 
     private static final
-            class SHPreSharedKeyConsumer implements SSLExtension.ExtensionConsumer {
+            class SHPreSharedKeyConsumer implements ExtensionConsumer {
         // Prevent instantiation of this class.
         private SHPreSharedKeyConsumer() {
             // blank

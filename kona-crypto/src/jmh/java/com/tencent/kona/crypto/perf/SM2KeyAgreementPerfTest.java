@@ -1,51 +1,40 @@
+/*
+ * Copyright (C) 2022, 2025, Tencent. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License version 2 only, as
+ * published by the Free Software Foundation.
+ *
+ * This code is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * version 2 for more details (a copy is included in the LICENSE file that
+ * accompanied this code).
+ *
+ * You should have received a copy of the GNU General Public License version
+ * 2 along with this work; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
 package com.tencent.kona.crypto.perf;
 
 import com.tencent.kona.crypto.TestUtils;
 import com.tencent.kona.crypto.provider.SM2PrivateKey;
 import com.tencent.kona.crypto.provider.SM2PublicKey;
 import com.tencent.kona.crypto.spec.SM2KeyAgreementParamSpec;
-import org.bouncycastle.crypto.agreement.SM2KeyExchange;
-import org.bouncycastle.crypto.params.ECDomainParameters;
-import org.bouncycastle.crypto.params.ECPrivateKeyParameters;
-import org.bouncycastle.crypto.params.ECPublicKeyParameters;
-import org.bouncycastle.crypto.params.ParametersWithID;
-import org.bouncycastle.crypto.params.SM2KeyExchangePrivateParameters;
-import org.bouncycastle.crypto.params.SM2KeyExchangePublicParameters;
-import org.bouncycastle.jcajce.provider.asymmetric.ec.BCECPrivateKey;
-import org.bouncycastle.jcajce.provider.asymmetric.ec.BCECPublicKey;
-import org.bouncycastle.jcajce.provider.asymmetric.util.EC5Util;
-import org.bouncycastle.jce.provider.BouncyCastleProvider;
-import org.bouncycastle.math.ec.ECCurve;
-import org.bouncycastle.math.ec.ECPoint;
-import org.openjdk.jmh.annotations.Benchmark;
-import org.openjdk.jmh.annotations.BenchmarkMode;
-import org.openjdk.jmh.annotations.Fork;
-import org.openjdk.jmh.annotations.Level;
-import org.openjdk.jmh.annotations.Measurement;
-import org.openjdk.jmh.annotations.Mode;
-import org.openjdk.jmh.annotations.OutputTimeUnit;
-import org.openjdk.jmh.annotations.Scope;
-import org.openjdk.jmh.annotations.Setup;
-import org.openjdk.jmh.annotations.State;
-import org.openjdk.jmh.annotations.Threads;
-import org.openjdk.jmh.annotations.Warmup;
+import org.openjdk.jmh.annotations.*;
 
 import javax.crypto.KeyAgreement;
-import java.security.Security;
-import java.security.spec.ECFieldFp;
 import java.util.concurrent.TimeUnit;
 
 import static com.tencent.kona.crypto.CryptoUtils.toBytes;
-import static com.tencent.kona.crypto.spec.SM2ParameterSpec.COFACTOR;
-import static com.tencent.kona.crypto.spec.SM2ParameterSpec.CURVE;
-import static com.tencent.kona.crypto.spec.SM2ParameterSpec.GENERATOR;
-import static com.tencent.kona.crypto.spec.SM2ParameterSpec.ORDER;
 
 /**
  * The JMH-based performance test for SM2 encryption.
  */
 @Warmup(iterations = 5, time = 5)
-@Measurement(iterations = 5, time = 10)
+@Measurement(iterations = 5, time = 5)
 @Fork(value = 2, jvmArgsAppend = {"-server", "-Xms2048M", "-Xmx2048M", "-XX:+UseG1GC"})
 @Threads(1)
 @BenchmarkMode(Mode.Throughput)
@@ -74,17 +63,20 @@ public class SM2KeyAgreementPerfTest {
 
     static {
         TestUtils.addProviders();
-        Security.addProvider(new BouncyCastleProvider());
     }
 
     @State(Scope.Benchmark)
     public static class KeyAgreementHolder {
 
+        @Param({"KonaCrypto", "KonaCrypto-Native", "KonaCrypto-NativeOneShot"})
+        String provider;
+
+        SM2KeyAgreementParamSpec paramSpec;
         KeyAgreement keyAgreement;
 
         @Setup(Level.Trial)
         public void setup() throws Exception {
-            SM2KeyAgreementParamSpec paramSpec = new SM2KeyAgreementParamSpec(
+            paramSpec = new SM2KeyAgreementParamSpec(
                     toBytes(ID),
                     new SM2PrivateKey(toBytes(PRI_KEY)),
                     new SM2PublicKey(toBytes(PUB_KEY)),
@@ -92,68 +84,15 @@ public class SM2KeyAgreementPerfTest {
                     new SM2PublicKey(toBytes(PEER_PUB_KEY)),
                     true,
                     16);
-            keyAgreement = KeyAgreement.getInstance("SM2");
-            keyAgreement.init(
-                    new SM2PrivateKey(toBytes(TMP_PRI_KEY)), paramSpec);
-            keyAgreement.doPhase(new SM2PublicKey(toBytes(PEER_TMP_PUB_KEY)), true);
-        }
-    }
-
-    @State(Scope.Benchmark)
-    public static class KeyAgreementHolderBC {
-
-        SM2KeyExchange keyAgreement;
-        ParametersWithID params;
-
-        @Setup(Level.Trial)
-        public void setup() throws Exception {
-            ECCurve ecCurve = new ECCurve.Fp(
-                ((ECFieldFp) CURVE.getField()).getP(),
-                CURVE.getA(), CURVE.getB(), ORDER, COFACTOR);
-            ECPoint genPoint = ecCurve.createPoint(
-                    GENERATOR.getAffineX(), GENERATOR.getAffineY());
-            ECDomainParameters ecDomainParams = new ECDomainParameters(
-                    ecCurve, genPoint, ORDER);
-
-            BCECPrivateKey privateKey = new BCECPrivateKey(
-                    new SM2PrivateKey(toBytes(PRI_KEY)), null);
-            BCECPrivateKey tmpPrivateKey = new BCECPrivateKey(
-                    new SM2PrivateKey(toBytes(TMP_PRI_KEY)), null);
-
-            BCECPublicKey peerPublicKey = new BCECPublicKey(
-                    new SM2PublicKey(toBytes(PEER_PUB_KEY)), null);
-            BCECPublicKey peerTmpPublicKey = new BCECPublicKey(
-                    new SM2PublicKey(toBytes(PEER_TMP_PUB_KEY)), null);
-
-            ECPrivateKeyParameters privateKeyParams = new ECPrivateKeyParameters(
-                    privateKey.getS(), ecDomainParams);
-            ECPrivateKeyParameters tmpPrivateKeyParams = new ECPrivateKeyParameters(
-                    tmpPrivateKey.getS(), ecDomainParams);
-            keyAgreement = new SM2KeyExchange();
-            keyAgreement.init(new ParametersWithID(
-                    new SM2KeyExchangePrivateParameters(
-                            true, privateKeyParams, tmpPrivateKeyParams),
-                    toBytes(ID)));
-
-            ECPublicKeyParameters peerPublicKeyParams = new ECPublicKeyParameters(
-                    EC5Util.convertPoint(ecCurve, peerPublicKey.getW()),
-                    ecDomainParams);
-            ECPublicKeyParameters peerTmpPublicKeyParams = new ECPublicKeyParameters(
-                    EC5Util.convertPoint(ecCurve, peerTmpPublicKey.getW()),
-                    ecDomainParams);
-            params = new ParametersWithID(new SM2KeyExchangePublicParameters(
-                    peerPublicKeyParams, peerTmpPublicKeyParams),
-                    toBytes(PEER_ID));
+            keyAgreement = KeyAgreement.getInstance("SM2", provider);
         }
     }
 
     @Benchmark
-    public byte[] generateSecret(KeyAgreementHolder holder) {
+    public byte[] generateSecret(KeyAgreementHolder holder) throws Exception {
+        holder.keyAgreement.init(
+                new SM2PrivateKey(toBytes(TMP_PRI_KEY)), holder.paramSpec);
+        holder.keyAgreement.doPhase(new SM2PublicKey(toBytes(PEER_TMP_PUB_KEY)), true);
         return holder.keyAgreement.generateSecret();
-    }
-
-    @Benchmark
-    public byte[] generateSecretBC(KeyAgreementHolderBC holder) {
-        return holder.keyAgreement.calculateKey(128, holder.params);
     }
 }

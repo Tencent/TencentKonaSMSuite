@@ -1,9 +1,29 @@
-package com.tencent.kona.sun.security.ssl;
+/*
+ * Copyright (c) 2022, 2023, Oracle and/or its affiliates. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License version 2 only, as
+ * published by the Free Software Foundation.  Oracle designates this
+ * particular file as subject to the "Classpath" exception as provided
+ * by Oracle in the LICENSE file that accompanied this code.
+ *
+ * This code is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * version 2 for more details (a copy is included in the LICENSE file that
+ * accompanied this code).
+ *
+ * You should have received a copy of the GNU General Public License version
+ * 2 along with this work; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ *
+ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
+ * or visit www.oracle.com if you need additional information or have any
+ * questions.
+ */
 
-import com.tencent.kona.crypto.CryptoInsts;
-import com.tencent.kona.crypto.spec.SM2SignatureParameterSpec;
-import com.tencent.kona.crypto.util.Constants;
-import com.tencent.kona.sun.security.util.HexDumpEncoder;
+package com.tencent.kona.sun.security.ssl;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -18,6 +38,13 @@ import java.security.interfaces.ECPublicKey;
 import java.text.MessageFormat;
 import java.util.Locale;
 
+import com.tencent.kona.crypto.CryptoInsts;
+import com.tencent.kona.crypto.spec.SM2SignatureParameterSpec;
+import com.tencent.kona.sun.security.ssl.TLCPAuthentication.TLCPCredentials;
+import com.tencent.kona.sun.security.ssl.TLCPAuthentication.TLCPPossession;
+import com.tencent.kona.sun.security.ssl.SSLHandshake.HandshakeMessage;
+import com.tencent.kona.sun.security.util.HexDumpEncoder;
+
 /**
  * Pack of the static SM2 ServerKeyExchange handshake message.
  */
@@ -29,7 +56,7 @@ final class SM2ServerKeyExchange {
             = new SM2ServerKeyExchangeProducer();
 
     private static final class SM2ServerKeyExchangeMessage
-            extends SSLHandshake.HandshakeMessage {
+            extends HandshakeMessage {
 
         // signature bytes, or null if anonymous
         private final byte[] paramsSignature;
@@ -47,10 +74,10 @@ final class SM2ServerKeyExchange {
             ServerHandshakeContext shc =
                     (ServerHandshakeContext)handshakeContext;
 
-            TLCPAuthentication.TLCPPossession tlcpPossession = null;
+            TLCPPossession tlcpPossession = null;
             for (SSLPossession possession : shc.handshakePossessions) {
-                if (possession instanceof TLCPAuthentication.TLCPPossession) {
-                    tlcpPossession = (TLCPAuthentication.TLCPPossession) possession;
+                if (possession instanceof TLCPPossession) {
+                    tlcpPossession = (TLCPPossession) possession;
                     break;
                 }
             }
@@ -86,7 +113,6 @@ final class SM2ServerKeyExchange {
 
                 // Set ID and public key for SM3withSM2.
                 signer.setParameter(new SM2SignatureParameterSpec(
-                        Constants.defaultId(),
                         (ECPublicKey) tlcpPossession.popSignPublicKey));
 
                 signer.initSign(tlcpPossession.popSignPrivateKey);
@@ -116,10 +142,10 @@ final class SM2ServerKeyExchange {
             ClientHandshakeContext chc =
                     (ClientHandshakeContext)handshakeContext;
 
-            TLCPAuthentication.TLCPCredentials tlcpCredentials = null;
+            TLCPCredentials tlcpCredentials = null;
             for (SSLCredentials cd : chc.handshakeCredentials) {
-                if (cd instanceof TLCPAuthentication.TLCPCredentials) {
-                    tlcpCredentials = (TLCPAuthentication.TLCPCredentials)cd;
+                if (cd instanceof TLCPCredentials) {
+                    tlcpCredentials = (TLCPCredentials)cd;
                     break;
                 }
             }
@@ -160,7 +186,6 @@ final class SM2ServerKeyExchange {
 
                 // Set ID and public key for SM3withSM2.
                 signer.setParameter(new SM2SignatureParameterSpec(
-                        Constants.defaultId(),
                         (ECPublicKey) tlcpCredentials.popSignCert.getPublicKey()));
 
                 signer.initVerify(tlcpCredentials.popSignPublicKey);
@@ -189,7 +214,7 @@ final class SM2ServerKeyExchange {
 
         @Override
         public int messageLength() {
-            int sigLen = 2 + paramsSignature.length;;
+            int sigLen = 2 + paramsSignature.length;
             if (useExplicitSigAlgorithm) {
                 sigLen += SignatureScheme.sizeInRecord();
             }
@@ -271,7 +296,7 @@ final class SM2ServerKeyExchange {
 
         @Override
         public byte[] produce(ConnectionContext context,
-                SSLHandshake.HandshakeMessage message) throws IOException {
+                HandshakeMessage message) throws IOException {
             // The producing happens in server side only.
             ServerHandshakeContext shc = (ServerHandshakeContext)context;
             SM2ServerKeyExchangeMessage skem =

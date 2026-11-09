@@ -1,3 +1,5 @@
+**[English]** | 中文
+
 # 腾讯Kona PKIX
 
 ## 简介
@@ -23,7 +25,7 @@ Security.insertProviderAt(new KonaCryptoProvider(), position1);
 Security.insertProviderAt(new KonaPKIXProvider(), position2);
 ```
 
-position的值越小，代表的优先级越高，最小可为1。
+position的值越小，代表的优先级越高，最小可为1。然而，并不推荐提升该Provider的优先级，故推荐使用`Security.addProvider`。
 
 ### 证书
 `KonaPKIX`能够解析标准的X.509证书，支持RSA与EC证书，特别是支持了包含国密算法（SM2曲线和SM3withSM2签名算法）的EC证书。
@@ -145,11 +147,57 @@ KeyStore localKeyStore = KeyStore.getInstance("PKCS12");
 try (FileInputStream keyStoreIn
         = new FileInputStream(keyStoreFile)) {
     localKeyStore.load(keyStoreIn, keyStorePassword);
-} 
+}
 ```
 
-#### 密钥库工具
-为了方便用户将已有的国密证书和私钥存入密钥库中，提供了一个工具，即`com.tencent.kona.pkix.tool.KeyStoreTool`。该工具的用法如下，
+#### KeyTool
+为了能够创建使用国密算法的私钥和证书，引入了工具`com.tencent.kona.pkix.tool.KeyTool`。它扩展了JDK中`keytool`的功能，其参数设置与keytool相同，但可以指定使用国密椭圆曲线（`-groupname curveSM2`）以及国密签名算法（`-sigalg SM3withSM2`）。
+
+生成密钥对，
+
+```
+java -cp <...> KeyTool \
+  -genkeypair \
+  -keystore ca.ks -storetype PKCS12 -storepass testpasswd \
+  -keyalg EC -groupname curveSM2 -sigalg SM3withSM2 \
+  -dname CN=ca -alias ca
+
+java -cp <...> KeyTool \
+  -genkeypair \
+  -keystore ee.ks -storetype PKCS12 -storepass testpasswd \
+  -keyalg EC -groupname curveSM2 -sigalg SM3withSM2 \
+  -dname CN=ee -alias ee
+```
+
+生成CSR，
+
+```
+java -cp <...> KeyTool \
+  -certreq \
+  -keystore ee.ks -storetype PKCS12 -storepass testpasswd \
+  -alias ee \
+  -file ee.csr
+```
+
+生成证书，
+
+```
+java -cp <...> KeyTool \
+  -gencert -rfc \
+  -keystore ca.ks -storetype PKCS12 -storepass testpasswd \
+  -sigalg SM3withSM2 \
+  -alias ca \
+  -infile ee.csr -outfile ee.crt
+```
+
+当密钥库文件的类型为`PKCS12`时，KeyTool还可以使用`PBEWithHmacSM3AndSM4`对私钥和密钥库进行加密，以及可使用`HmacPBESM3`算法验证密钥库的完整性。由于JDK的`KeyStoreSpi`并没有为设置这些算法提供相关的接口，所以提供了如下系统属性：
+
+- `com.tencent.kona.keystore.pkcs12.certPbeAlgorithm`，设置加密密钥库的PBE算法。
+- `com.tencent.kona.keystore.pkcs12.keyPbeAlgorithm`，设置加密私钥的PBE算法。
+- `com.tencent.kona.keystore.pkcs12.macAlgorithm`，设置验证密钥库完整性的MAC算法。
+
+#### KeyStoreTool
+为了方便用户将已有的国密私钥和证书导入密钥库文件中，提供了另一个工具，即`com.tencent.kona.pkix.tool.KeyStoreTool`。该工具的用法如下，
 
 ```
 Usages:
@@ -166,7 +214,7 @@ Usages:
 存入多个CA证书，
 
 ```
-KeyStoreTool \
+java -cp <...> KeyStoreTool \
   -type PKCS12 \
   -alias trust1,trust2 \
   -certs /path/to/cas.pem \
@@ -179,7 +227,7 @@ KeyStoreTool \
 存入一个私钥及其证书链，
 
 ```
-KeyStoreTool \
+java -cp <...> KeyStoreTool \
   -type JKS \
   -alias server \
   -keyAlgo EC \
@@ -192,6 +240,9 @@ KeyStoreTool \
 
 上面示例中的`key.pem`文件包含一个PKCS#8的EC私钥，而`server.pem`文件包含有由多个证书组成的证书链，使用的别名为`server`。该示例生成的密钥库文件为JKS格式。若要存入多个私钥及其证书链，需要多次重复上面的命令。
 
+
+[English]:
+<README.md>
 
 [参考指南]:
 <https://docs.oracle.com/en/java/javase/11/security/java-pki-programmers-guide.html#GUID-650D0D53-B617-4055-AFD3-AF5C2629CBBF>

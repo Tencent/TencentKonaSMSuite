@@ -1,3 +1,23 @@
+/*
+ * Copyright (C) 2022, 2024, Tencent. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation. Tencent designates
+ * this particular file as subject to the "Classpath" exception as provided
+ * in the LICENSE file that accompanied this code.
+ *
+ * This code is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License version 2 for more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program; if not, write to the Free Software Foundation, Inc.,
+ * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
 package com.tencent.kona.ssl;
 
 import java.security.AccessController;
@@ -18,6 +38,8 @@ public class KonaSSLProvider extends Provider {
 
     private static final double VERSION_NUM = 1.0D;
 
+    private static volatile KonaSSLProvider instance = null;
+
     public KonaSSLProvider() {
         super(NAME, VERSION_NUM, INFO);
 
@@ -34,12 +56,13 @@ public class KonaSSLProvider extends Provider {
                 "com.tencent.kona.sun.security.ssl.KeyManagerFactoryImpl$SunX509");
         provider.put("KeyManagerFactory.NewSunX509",
                 "com.tencent.kona.sun.security.ssl.KeyManagerFactoryImpl$X509");
+        provider.put("Alg.Alias.KeyManagerFactory.PKIX", "NewSunX509");
 
         provider.put("TrustManagerFactory.SunX509",
                 "com.tencent.kona.sun.security.ssl.TrustManagerFactoryImpl$SimpleFactory");
         provider.put("TrustManagerFactory.PKIX",
                 "com.tencent.kona.sun.security.ssl.TrustManagerFactoryImpl$PKIXFactory");
-        provider.put("Alg.Alias.TrustManagerFactory.SunPKIX", "PKIX");
+        provider.put("Alg.Alias.TrustManagerFactory.TencentPKIX", "PKIX");
         provider.put("Alg.Alias.TrustManagerFactory.X509", "PKIX");
         provider.put("Alg.Alias.TrustManagerFactory.X.509", "PKIX");
 
@@ -76,21 +99,16 @@ public class KonaSSLProvider extends Provider {
         provider.put("Alg.Alias.KeyGenerator.SunTls12KeyMaterial",
                 "SunTlsKeyMaterial");
 
-        provider.put("KeyGenerator.TlcpKeyMaterial",
-                "com.tencent.kona.sun.security.provider.TlcpKeyMaterialGenerator");
-        provider.put("Alg.Alias.KeyGenerator.TlcpKeyMaterial", "TlcpKeyMaterial");
+        provider.put("KeyGenerator.SunTlsRsaPremasterSecret",
+                "com.tencent.kona.sun.security.provider.TlsRsaPremasterSecretGenerator");
+        provider.put("Alg.Alias.KeyGenerator.SunTls12RsaPremasterSecret", "SunTlsRsaPremasterSecret");
+    }
 
-        provider.put("KeyGenerator.TlcpSM2PremasterSecret",
-                "com.tencent.kona.sun.security.provider.TlcpSM2PremasterSecretGenerator");
-        provider.put("Alg.Alias.KeyGenerator.TlcpSM2PremasterSecret",
-                "TlcpSM2PremasterSecret");
+    public static KonaSSLProvider instance() {
+        if (instance == null) {
+            instance = new KonaSSLProvider();
+        }
 
-        provider.put("KeyGenerator.TlcpMasterSecret",
-                "com.tencent.kona.sun.security.provider.TlcpMasterSecretGenerator");
-        provider.put("Alg.Alias.KeyGenerator.TlcpMasterSecret",
-                "TlcpMasterSecret");
-
-        provider.put("KeyGenerator.TlcpPrf",
-                "com.tencent.kona.sun.security.provider.TlcpPrfGenerator");
+        return instance;
     }
 }

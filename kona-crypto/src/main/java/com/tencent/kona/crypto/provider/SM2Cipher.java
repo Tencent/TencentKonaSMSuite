@@ -1,3 +1,23 @@
+/*
+ * Copyright (C) 2022, 2023, Tencent. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation. Tencent designates
+ * this particular file as subject to the "Classpath" exception as provided
+ * in the LICENSE file that accompanied this code.
+ *
+ * This code is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License version 2 for more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program; if not, write to the Free Software Foundation, Inc.,
+ * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
 package com.tencent.kona.crypto.provider;
 
 import com.tencent.kona.sun.security.jca.JCAUtil;
@@ -26,7 +46,9 @@ import static com.tencent.kona.crypto.util.Constants.SM2_CURVE_FIELD_SIZE;
 import static com.tencent.kona.crypto.util.Constants.SM3_DIGEST_LEN;
 import static java.math.BigInteger.ZERO;
 
-public class SM2Cipher extends CipherSpi {
+public final class SM2Cipher extends CipherSpi {
+
+    private static final byte[] B0 = new byte[0];
 
     private final SM2Engine engine = new SM2Engine();
     private final Buffer buffer = new Buffer();
@@ -101,7 +123,7 @@ public class SM2Cipher extends CipherSpi {
     @Override
     public byte[] engineUpdate(byte[] input, int inputOffset, int inputLen) {
         buffer.write(input, inputOffset, inputLen);
-        return null;
+        return B0;
     }
 
     @Override
@@ -131,6 +153,9 @@ public class SM2Cipher extends CipherSpi {
 
         update(input, inputOffset, inputLen);
         byte[] result = doFinal();
+        int n = result.length;
+        System.arraycopy(result, 0, output, outputOffset, n);
+        Arrays.fill(result, (byte)0);
         return result.length;
     }
 
@@ -202,7 +227,9 @@ public class SM2Cipher extends CipherSpi {
 
     @Override
     public int engineGetOutputSize(int inputLen) {
-        return (1 + 2 * SM2_CURVE_FIELD_SIZE) + SM3_DIGEST_LEN + inputLen;
+        int offset = 1 + 2 * SM2_CURVE_FIELD_SIZE + SM3_DIGEST_LEN;
+        return engine.encrypted() ? inputLen + offset
+                                  : Math.max(0, inputLen - offset);
     }
 
     @Override

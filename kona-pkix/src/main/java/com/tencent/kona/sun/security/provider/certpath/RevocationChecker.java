@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2012, 2022, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2012, 2025, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -39,6 +39,7 @@ import java.security.cert.CertPathValidatorException.BasicReason;
 import java.security.cert.Extension;
 import java.security.cert.*;
 import java.util.*;
+import java.util.stream.Collectors;
 import javax.security.auth.x500.X500Principal;
 
 import com.tencent.kona.pkix.PKIXInsts;
@@ -221,8 +222,8 @@ class RevocationChecker extends PKIXRevocationChecker {
     }
 
     private static X509Certificate getResponderCert(RevocationProperties rp,
-                                                    Set<TrustAnchor> anchors,
-                                                    List<CertStore> stores)
+            Set<TrustAnchor> anchors,
+            List<CertStore> stores)
             throws CertPathValidatorException
     {
         if (rp.ocspSubject != null) {
@@ -239,8 +240,8 @@ class RevocationChecker extends PKIXRevocationChecker {
     }
 
     private static X509Certificate getResponderCert(String subject,
-                                                    Set<TrustAnchor> anchors,
-                                                    List<CertStore> stores)
+            Set<TrustAnchor> anchors,
+            List<CertStore> stores)
             throws CertPathValidatorException
     {
         X509CertSelector sel = new X509CertSelector();
@@ -254,9 +255,9 @@ class RevocationChecker extends PKIXRevocationChecker {
     }
 
     private static X509Certificate getResponderCert(String issuer,
-                                                    String serial,
-                                                    Set<TrustAnchor> anchors,
-                                                    List<CertStore> stores)
+            String serial,
+            Set<TrustAnchor> anchors,
+            List<CertStore> stores)
             throws CertPathValidatorException
     {
         X509CertSelector sel = new X509CertSelector();
@@ -276,8 +277,8 @@ class RevocationChecker extends PKIXRevocationChecker {
     }
 
     private static X509Certificate getResponderCert(X509CertSelector sel,
-                                                    Set<TrustAnchor> anchors,
-                                                    List<CertStore> stores)
+            Set<TrustAnchor> anchors,
+            List<CertStore> stores)
             throws CertPathValidatorException
     {
         // first check TrustAnchors
@@ -354,13 +355,13 @@ class RevocationChecker extends PKIXRevocationChecker {
     }
 
     private void check(X509Certificate xcert,
-                       Collection<String> unresolvedCritExts,
-                       PublicKey pubKey, boolean crlSignFlag)
+            Collection<String> unresolvedCritExts,
+            PublicKey pubKey, boolean crlSignFlag)
             throws CertPathValidatorException
     {
         if (debug != null) {
             debug.println("RevocationChecker.check: checking cert" +
-                    "\n  SN: " + Debug.toHexString(xcert.getSerialNumber()) +
+                    "\n  SN: " + Debug.toString(xcert.getSerialNumber()) +
                     "\n  Subject: " + xcert.getSubjectX500Principal() +
                     "\n  Issuer: " + xcert.getIssuerX500Principal());
         }
@@ -471,9 +472,9 @@ class RevocationChecker extends PKIXRevocationChecker {
     // validity of CRLs
     private static final long MAX_CLOCK_SKEW = 900000;
     private void checkCRLs(X509Certificate cert,
-                           Collection<String> unresolvedCritExts,
-                           Set<X509Certificate> stackedCerts,
-                           PublicKey pubKey, boolean signFlag)
+            Collection<String> unresolvedCritExts,
+            Set<X509Certificate> stackedCerts,
+            PublicKey pubKey, boolean signFlag)
             throws CertPathValidatorException
     {
         checkCRLs(cert, pubKey, null, signFlag, true,
@@ -507,10 +508,10 @@ class RevocationChecker extends PKIXRevocationChecker {
     }
 
     private void checkCRLs(X509Certificate cert, PublicKey prevKey,
-                           X509Certificate prevCert, boolean signFlag,
-                           boolean allowSeparateKey,
-                           Set<X509Certificate> stackedCerts,
-                           Set<TrustAnchor> anchors)
+            X509Certificate prevCert, boolean signFlag,
+            boolean allowSeparateKey,
+            Set<X509Certificate> stackedCerts,
+            Set<TrustAnchor> anchors)
             throws CertPathValidatorException
     {
         if (debug != null) {
@@ -646,7 +647,7 @@ class RevocationChecker extends PKIXRevocationChecker {
     }
 
     private void checkApprovedCRLs(X509Certificate cert,
-                                   Set<X509CRL> approvedCRLs)
+            Set<X509CRL> approvedCRLs)
             throws CertPathValidatorException
     {
         // See if the cert is in the set of approved crls.
@@ -655,7 +656,7 @@ class RevocationChecker extends PKIXRevocationChecker {
             debug.println("RevocationChecker.checkApprovedCRLs() " +
                     "starting the final sweep...");
             debug.println("RevocationChecker.checkApprovedCRLs()" +
-                    " cert SN: " + sn.toString());
+                    " cert SN: " + Debug.toString(sn));
         }
 
         CRLReason reasonCode = CRLReason.UNSPECIFIED;
@@ -707,7 +708,7 @@ class RevocationChecker extends PKIXRevocationChecker {
     }
 
     private void checkOCSP(X509Certificate cert,
-                           Collection<String> unresolvedCritExts)
+            Collection<String> unresolvedCritExts)
             throws CertPathValidatorException
     {
         X509CertImpl currCert;
@@ -868,11 +869,11 @@ class RevocationChecker extends PKIXRevocationChecker {
      * @return a collection of approved crls (or an empty collection)
      */
     private Collection<X509CRL> verifyPossibleCRLs(Set<X509CRL> crls,
-                                                   X509Certificate cert,
-                                                   PublicKey prevKey,
-                                                   boolean signFlag,
-                                                   boolean[] reasonsMask,
-                                                   Set<TrustAnchor> anchors) {
+            X509Certificate cert,
+            PublicKey prevKey,
+            boolean signFlag,
+            boolean[] reasonsMask,
+            Set<TrustAnchor> anchors) {
         try {
             X509CertImpl certImpl = X509CertImpl.toImpl(cert);
             if (debug != null) {
@@ -942,9 +943,9 @@ class RevocationChecker extends PKIXRevocationChecker {
      *         cannot be verified successfully with another key
      */
     private void verifyWithSeparateSigningKey(X509Certificate cert,
-                                              PublicKey prevKey,
-                                              boolean signFlag,
-                                              Set<X509Certificate> stackedCerts)
+            PublicKey prevKey,
+            boolean signFlag,
+            Set<X509Certificate> stackedCerts)
             throws CertPathValidatorException
     {
         String msg = "revocation status";
@@ -997,8 +998,8 @@ class RevocationChecker extends PKIXRevocationChecker {
      * @throws CertPathValidatorException on failure
      */
     private void buildToNewKey(X509Certificate currCert,
-                               PublicKey prevKey,
-                               Set<X509Certificate> stackedCerts)
+            PublicKey prevKey,
+            Set<X509Certificate> stackedCerts)
             throws CertPathValidatorException
     {
 
@@ -1035,13 +1036,17 @@ class RevocationChecker extends PKIXRevocationChecker {
         // any way to convey them back to the application.
         // That's the default, so no need to write code.
         builderParams.setDate(params.date());
-        builderParams.setCertPathCheckers(params.certPathCheckers());
         builderParams.setSigProvider(params.sigProvider());
 
         // Skip revocation during this build to detect circular
         // references. But check revocation afterwards, using the
         // key (or any other that works).
         builderParams.setRevocationEnabled(false);
+        // Remove itself from params to avoid circular reference.
+        builderParams.setCertPathCheckers(params.certPathCheckers()
+                .stream()
+                .filter(checker -> checker != this)
+                .collect(Collectors.toList()));
 
         // check for AuthorityInformationAccess extension
         if (Builder.USE_AIA) {

@@ -37,8 +37,6 @@
 package com.tencent.kona.ssl.tlcp;
 
 import com.tencent.kona.crypto.CryptoInsts;
-import com.tencent.kona.pkix.PKIXInsts;
-import com.tencent.kona.ssl.SSLInsts;
 import com.tencent.kona.ssl.TestUtils;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -78,6 +76,7 @@ public class SSLSocketTest {
 
     @BeforeAll
     public static void setup() {
+//        System.setProperty("com.tencent.kona.ssl.debug", "all");
         TestUtils.addProviders();
     }
 
@@ -179,7 +178,7 @@ public class SSLSocketTest {
      * Get the client side parameters of SSLContext.
      */
     protected ContextParameters getClientContextParameters() {
-        return new ContextParameters("TLCP", "PKIX", "NewSunX509");
+        return new ContextParameters("TLCP", "TencentPKIX", "PKIX");
     }
 
     /*
@@ -202,7 +201,7 @@ public class SSLSocketTest {
      */
     protected void configureClientSocket(SSLSocket socket) {
         socket.setEnabledProtocols(new String[] { "TLCPv1.1" });
-        socket.setEnabledCipherSuites(new String[] { "TLCP_ECDHE_SM4_GCM_SM3" });
+        socket.setEnabledCipherSuites(new String[] { "TLCP_ECC_SM4_GCM_SM3" });
     }
 
     /*
@@ -409,12 +408,12 @@ public class SSLSocketTest {
         char passphrase[] = "passphrase".toCharArray();
 
         // Generate certificate from cert string.
-        CertificateFactory cf = PKIXInsts.getCertificateFactory("X.509");
+        CertificateFactory cf = CertificateFactory.getInstance("X.509", "KonaPKIX");
 
         // Import the trused certs.
         ByteArrayInputStream is;
         if (trustedCerts != null && trustedCerts.length != 0) {
-            ts = PKIXInsts.getKeyStore("PKCS12");
+            ts = KeyStore.getInstance("PKCS12", "KonaPKIX");
             ts.load(null, null);
 
             Certificate[] trustedCert = new Certificate[trustedCerts.length];
@@ -433,15 +432,15 @@ public class SSLSocketTest {
 
         // Import the key materials.
         if (endEntityCerts != null && endEntityCerts.length != 0) {
-            ks = PKIXInsts.getKeyStore("PKCS12");
+            ks = KeyStore.getInstance("PKCS12", "KonaPKIX");
             ks.load(null, null);
 
             for (int i = 0; i < endEntityCerts.length; i++) {
                 // generate the private key.
                 PKCS8EncodedKeySpec priKeySpec = new PKCS8EncodedKeySpec(
                         Base64.getMimeDecoder().decode(endEntityCerts[i].privKeyStr));
-                KeyFactory kf = CryptoInsts.getKeyFactory(
-                        endEntityCerts[i].keyAlgo);
+                KeyFactory kf = KeyFactory.getInstance(
+                        endEntityCerts[i].keyAlgo, CryptoInsts.PROV);
                 PrivateKey priKey = kf.generatePrivate(priKeySpec);
 
                 // generate certificate chain
@@ -464,13 +463,13 @@ public class SSLSocketTest {
 
         // Create an SSLContext object.
         TrustManagerFactory tmf =
-                SSLInsts.getTrustManagerFactory(params.tmAlgorithm);
+                TrustManagerFactory.getInstance(params.tmAlgorithm, "KonaSSL");
         tmf.init(ts);
 
-        SSLContext context = SSLInsts.getSSLContext(params.contextProtocol);
+        SSLContext context = SSLContext.getInstance(params.contextProtocol, "KonaSSL");
         if (endEntityCerts != null && endEntityCerts.length != 0 && ks != null) {
             KeyManagerFactory kmf =
-                    SSLInsts.getKeyManagerFactory(params.kmAlgorithm);
+                    KeyManagerFactory.getInstance(params.kmAlgorithm, "KonaSSL");
             kmf.init(ks, passphrase);
 
             context.init(kmf.getKeyManagers(), tmf.getTrustManagers(), null);

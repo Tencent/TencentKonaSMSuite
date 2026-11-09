@@ -23,6 +23,7 @@
 
 package com.tencent.kona.ssl.interop;
 
+import com.tencent.kona.crypto.CryptoInsts;
 import com.tencent.kona.pkix.PKIXUtils;
 import com.tencent.kona.ssl.SSLInsts;
 
@@ -62,8 +63,6 @@ import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManagerFactory;
 
-import static com.tencent.kona.ssl.TestUtils.PROVIDER;
-
 /*
  * Utilities for interop testing.
  */
@@ -91,6 +90,8 @@ public class Utilities {
     public static final String PARAM_DELIMITER = ";";
     public static final String VALUE_DELIMITER = ",";
 
+    public static final char[] PASSWORD = "testpassword".toCharArray();
+
     /*
      * Gets all supported cipher suites.
      */
@@ -113,47 +114,59 @@ public class Utilities {
         return cipherSuites;
     }
 
-    public static SSLContext createSSLContext(String provider,
-            String contextProtocol, CertTuple certTuple) throws Exception {
-        String sslProvider = provider.equalsIgnoreCase("JDK") ? "SunJSSE" : "KonaSSL";
-        String pkixProvider = provider.equalsIgnoreCase("JDK") ? "SUN" : "KonaPKIX";
+    public static SSLContext createSSLContext(Provider provider,
+            String kestoreType, String trustManagerAlgorithm, String keyManagerAlgorithm,
+            ContextProtocol contextProtocol, CertTuple certTuple) throws Exception {
+        String sslProvider = provider == Provider.JDK ? "SunJSSE" : "KonaSSL";
+        String keystoreProvider = "KonaPKIX";
+        if (provider == Provider.JDK) {
+            keystoreProvider = kestoreType.equalsIgnoreCase("JKS")
+                    ? "SUN" : "SunJSSE";
+        }
+        String pkixProvider = provider == Provider.JDK ? "SUN" : "KonaPKIX";
 
-        KeyStore trustStore = createTrustStore(pkixProvider, certTuple.trustedCerts);
-        TrustManagerFactory tmf = TrustManagerFactory.getInstance("PKIX", sslProvider);
+        KeyStore trustStore = createTrustStore(
+                kestoreType, keystoreProvider, pkixProvider, certTuple.trustedCerts);
+        TrustManagerFactory tmf = TrustManagerFactory.getInstance(
+                trustManagerAlgorithm, sslProvider);
         tmf.init(trustStore);
 
-        KeyStore keyStore = createKeyStore(pkixProvider, certTuple.endEntityCerts);
-        KeyManagerFactory kmf = KeyManagerFactory.getInstance("NewSunX509", sslProvider);
-        kmf.init(keyStore, null);
+        KeyStore keyStore = createKeyStore(
+                keystoreProvider, pkixProvider, certTuple.endEntityCerts);
+        KeyManagerFactory kmf = KeyManagerFactory.getInstance(
+                keyManagerAlgorithm, sslProvider);
+        kmf.init(keyStore, PASSWORD);
 
-        SSLContext context = SSLContext.getInstance(contextProtocol, sslProvider);
+        SSLContext context = SSLContext.getInstance(contextProtocol.name, sslProvider);
         context.init(kmf.getKeyManagers(), tmf.getTrustManagers(), null);
         return context;
     }
 
-    /*
-     * Creates SSL context with the specified certificates.
-     */
-    public static SSLContext createSSLContext(
-            ContextProtocol contextProtocol, CertTuple certTuple)
-            throws Exception {
-        return createSSLContext(PROVIDER, contextProtocol.name, certTuple);
+    public static SSLContext createSSLContext(Provider provider,
+            ContextProtocol contextProtocol, CertTuple certTuple) throws Exception {
+        return createSSLContext(provider,
+                KeyStore.getDefaultType(),
+                TrustManagerFactory.getDefaultAlgorithm(),
+                KeyManagerFactory.getDefaultAlgorithm(),
+                contextProtocol, certTuple);
     }
 
     /*
      * Creates trust store with the specified certificates.
      */
-    public static KeyStore createTrustStore(String provider, Cert... certs)
+    public static KeyStore createTrustStore(
+            String keystoreType, String keystoreProvider, String pkixProvider,
+            Cert... certs)
             throws KeyStoreException, IOException, NoSuchAlgorithmException,
             CertificateException, NoSuchProviderException {
-        KeyStore trustStore = KeyStore.getInstance("PKCS12", provider);
+        KeyStore trustStore = KeyStore.getInstance(keystoreType, keystoreProvider);
         trustStore.load(null, null);
 
         if (certs != null && certs.length > 0) {
             for (int i = 0; i < certs.length; i++) {
                 if (certs[i] != null) {
                     trustStore.setCertificateEntry("trust-" + i,
-                            createCert(provider, certs[i]));
+                            createCert(pkixProvider, certs[i]));
                 }
             }
         }
@@ -164,29 +177,30 @@ public class Utilities {
     /*
      * Creates key store with the specified certificates.
      */
-    public static KeyStore createKeyStore(String provider, Cert... certs)
+    public static KeyStore createKeyStore(
+            String keystoreProvider, String pkixProvider, Cert... certs)
             throws KeyStoreException, IOException, NoSuchAlgorithmException,
             CertificateException, InvalidKeySpecException,
             NoSuchProviderException {
-        KeyStore keyStore = KeyStore.getInstance("PKCS12", provider);
+        KeyStore keyStore = KeyStore.getInstance(KeyStore.getDefaultType(), keystoreProvider);
         keyStore.load(null, null);
 
         if (certs != null && certs.length > 0) {
-            X509Certificate lastCert = createCert(provider, certs[certs.length - 1]);
+            X509Certificate lastCert = createCert(pkixProvider, certs[certs.length - 1]);
             if (PKIXUtils.isCA(lastCert)) {
                 for (int i = 0; i < certs.length - 1; i++) {
-                    String cryptoProvider = cryptoProvider(provider, certs[i]);
+                    String cryptoProvider = cryptoProvider(pkixProvider, certs[i]);
                     if (certs[i] != null) {
-                        keyStore.setKeyEntry("cert-" + i, createKey(cryptoProvider, certs[i]), null,
-                                new Certificate[]{ createCert(provider, certs[i]), lastCert });
+                        keyStore.setKeyEntry("cert-" + i, createKey(cryptoProvider, certs[i]), PASSWORD,
+                                new Certificate[]{ createCert(pkixProvider, certs[i]), lastCert });
                     }
                 }
             } else {
                 for (int i = 0; i < certs.length; i++) {
                     if (certs[i] != null) {
-                        String cryptoProvider = cryptoProvider(provider, certs[i]);
-                        keyStore.setKeyEntry("cert-" + i, createKey(cryptoProvider, certs[i]), null,
-                                new Certificate[]{ createCert(provider, certs[i]) });
+                        String cryptoProvider = cryptoProvider(pkixProvider, certs[i]);
+                        keyStore.setKeyEntry("cert-" + i, createKey(cryptoProvider, certs[i]), PASSWORD,
+                                new Certificate[]{ createCert(pkixProvider, certs[i]) });
                     }
                 }
             }
@@ -198,7 +212,7 @@ public class Utilities {
     // JDK uses different provider for EC and RSA.
     private static String cryptoProvider(String provider, Cert cert) {
         if (!"SUN".equalsIgnoreCase(provider)) {
-            return "KonaCrypto";
+            return CryptoInsts.PROV.getName();
         }
 
         if("RSA".equalsIgnoreCase(cert.keyAlgo.name)) {

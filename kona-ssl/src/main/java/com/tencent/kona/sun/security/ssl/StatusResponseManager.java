@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2015, 2022, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2015, 2024, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -30,21 +30,8 @@ import java.net.URISyntaxException;
 import java.security.AccessController;
 import java.security.cert.Extension;
 import java.security.cert.X509Certificate;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.Date;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.concurrent.Callable;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.ScheduledThreadPoolExecutor;
-import java.util.concurrent.ThreadFactory;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
+import java.util.*;
+import java.util.concurrent.*;
 
 import com.tencent.kona.sun.security.action.GetIntegerAction;
 import com.tencent.kona.sun.security.action.GetPropertyAction;
@@ -52,7 +39,10 @@ import com.tencent.kona.sun.security.provider.certpath.CertId;
 import com.tencent.kona.sun.security.provider.certpath.OCSP;
 import com.tencent.kona.sun.security.provider.certpath.OCSPResponse;
 import com.tencent.kona.sun.security.provider.certpath.ResponderId;
+import com.tencent.kona.sun.security.ssl.CertStatusExtension.*;
+import com.tencent.kona.sun.security.ssl.X509Authentication.X509Possession;
 import com.tencent.kona.sun.security.util.Cache;
+import com.tencent.kona.sun.security.util.Debug;
 import com.tencent.kona.sun.security.x509.PKIXExtensions;
 import com.tencent.kona.sun.security.x509.SerialNumber;
 
@@ -117,74 +107,6 @@ final class StatusResponseManager {
     }
 
     /**
-     * Get the current cache lifetime setting
-     *
-     * @return the current cache lifetime value
-     */
-    int getCacheLifetime() {
-        return cacheLifetime;
-    }
-
-    /**
-     * Get the current maximum cache size.
-     *
-     * @return the current maximum cache size
-     */
-    int getCacheCapacity() {
-        return cacheCapacity;
-    }
-
-    /**
-     * Get the default OCSP responder URI, if previously set.
-     *
-     * @return the current default OCSP responder URI, or {@code null} if
-     *      it has not been set.
-     */
-    URI getDefaultResponder() {
-        return defaultResponder;
-    }
-
-    /**
-     * Get the URI override setting
-     *
-     * @return {@code true} if URI override has been set, {@code false}
-     * otherwise.
-     */
-    boolean getURIOverride() {
-        return respOverride;
-    }
-
-    /**
-     * Get the ignore extensions setting.
-     *
-     * @return {@code true} if the {@code StatusResponseManager} will not
-     * pass OCSP Extensions in the TLS {@code status_request[_v2]}
-     * extensions, {@code false} if extensions will be passed (the default).
-     */
-    boolean getIgnoreExtensions() {
-        return ignoreExtensions;
-    }
-
-    /**
-     * Clear the status response cache
-     */
-    void clear() {
-        if (SSLLogger.isOn && SSLLogger.isOn("respmgr")) {
-            SSLLogger.fine("Clearing response cache");
-        }
-        responseCache.clear();
-    }
-
-    /**
-     * Returns the number of currently valid objects in the response cache.
-     *
-     * @return the number of valid objects in the response cache.
-     */
-    int size() {
-        return responseCache.size();
-    }
-
-    /**
      * Obtain the URI use by the {@code StatusResponseManager} during
      * lookups.
      *
@@ -223,17 +145,6 @@ final class StatusResponseManager {
     }
 
     /**
-     * Shutdown the thread pool
-     */
-    void shutdown() {
-        if (SSLLogger.isOn && SSLLogger.isOn("respmgr")) {
-            SSLLogger.fine("Shutting down " + threadMgr.getActiveCount() +
-                    " active threads");
-        }
-        threadMgr.shutdown();
-    }
-
-    /**
      * Get a list of responses for a chain of certificates.
      *
      * This will find OCSP responses from the cache, or failing that,
@@ -256,9 +167,9 @@ final class StatusResponseManager {
      * @return an unmodifiable {@code Map} containing the certificate and
      *      its usually
      */
-    Map<X509Certificate, byte[]> get(CertStatusExtension.CertStatusRequestType type,
-                                     CertStatusExtension.CertStatusRequest request, X509Certificate[] chain, long delay,
-                                     TimeUnit unit) {
+    Map<X509Certificate, byte[]> get(CertStatusRequestType type,
+            CertStatusRequest request, X509Certificate[] chain, long delay,
+            TimeUnit unit) {
         Map<X509Certificate, byte[]> responseMap = new HashMap<>();
         List<OCSPFetchCall> requestList = new ArrayList<>();
 
@@ -275,10 +186,10 @@ final class StatusResponseManager {
             return Collections.emptyMap();
         }
 
-        if (type == CertStatusExtension.CertStatusRequestType.OCSP) {
+        if (type == CertStatusRequestType.OCSP) {
             try {
                 // For type OCSP, we only check the end-entity certificate
-                CertStatusExtension.OCSPStatusRequest ocspReq = (CertStatusExtension.OCSPStatusRequest)request;
+                OCSPStatusRequest ocspReq = (OCSPStatusRequest)request;
                 CertId cid = new CertId(chain[1],
                         new SerialNumber(chain[0].getSerialNumber()));
                 ResponseCacheEntry cacheEntry = getFromCache(cid, ocspReq);
@@ -294,12 +205,12 @@ final class StatusResponseManager {
                         "Exception during CertId creation: ", exc);
                 }
             }
-        } else if (type == CertStatusExtension.CertStatusRequestType.OCSP_MULTI) {
+        } else if (type == CertStatusRequestType.OCSP_MULTI) {
             // For type OCSP_MULTI, we check every cert in the chain that
             // has a direct issuer at the next index.  We won't have an
             // issuer certificate for the last certificate in the chain
             // and will not be able to create a CertId because of that.
-            CertStatusExtension.OCSPStatusRequest ocspReq = (CertStatusExtension.OCSPStatusRequest)request;
+            OCSPStatusRequest ocspReq = (OCSPStatusRequest)request;
             int ctr;
             for (ctr = 0; ctr < chain.length - 1; ctr++) {
                 try {
@@ -346,7 +257,20 @@ final class StatusResponseManager {
                     }
 
                     if (!task.isCancelled()) {
-                        StatusInfo info = task.get();
+                        StatusInfo info;
+                        try {
+                            info = task.get();
+                        } catch (ExecutionException exc) {
+                            // Check for an underlying cause available and log
+                            // that, otherwise just log the ExecutionException
+                            Throwable cause = Optional.ofNullable(
+                                    exc.getCause()).orElse(exc);
+                            if (SSLLogger.isOn && SSLLogger.isOn("respmgr")) {
+                                SSLLogger.fine("Exception during OCSP fetch: " +
+                                        cause);
+                            }
+                            continue;
+                        }
                         if (info != null && info.responseData != null) {
                             responseMap.put(info.cert,
                                     info.responseData.ocspBytes);
@@ -361,10 +285,12 @@ final class StatusResponseManager {
                         }
                     }
                 }
-            } catch (InterruptedException | ExecutionException exc) {
-                // Not sure what else to do here
+            } catch (InterruptedException intex) {
+                // Log and reset the interrupt state
+                Thread.currentThread().interrupt();
                 if (SSLLogger.isOn && SSLLogger.isOn("respmgr")) {
-                    SSLLogger.fine("Exception when getting data: ", exc);
+                    SSLLogger.fine("Interrupt occurred while fetching: " +
+                            intex);
                 }
             }
         }
@@ -384,7 +310,7 @@ final class StatusResponseManager {
      *      requested by the caller.
      */
     private ResponseCacheEntry getFromCache(CertId cid,
-            CertStatusExtension.OCSPStatusRequest ocspRequest) {
+            OCSPStatusRequest ocspRequest) {
         // Determine if the nonce extension is present in the request.  If
         // so, then do not attempt to retrieve the response from the cache.
         for (Extension ext : ocspRequest.extensions) {
@@ -414,8 +340,8 @@ final class StatusResponseManager {
 
         if (SSLLogger.isOn && SSLLogger.isOn("respmgr")) {
             SSLLogger.fine(
-                    "Check cache for SN" + cid.getSerialNumber() + ": " +
-                    (respEntry != null ? "HIT" : "MISS"));
+                    "Check cache for SN" + Debug.toString(cid.getSerialNumber())
+                    + ": " + (respEntry != null ? "HIT" : "MISS"));
         }
         return respEntry;
     }
@@ -459,20 +385,6 @@ final class StatusResponseManager {
         ResponseCacheEntry responseData;
 
         /**
-         * Create a StatusInfo object from certificate data.
-         *
-         * @param subjectCert the certificate to be checked for revocation
-         * @param issuerCert the issuer of the {@code subjectCert}
-         *
-         * @throws IOException if CertId creation from the certificate fails
-         */
-        StatusInfo(X509Certificate subjectCert, X509Certificate issuerCert)
-                throws IOException {
-            this(subjectCert, new CertId(issuerCert,
-                    new SerialNumber(subjectCert.getSerialNumber())));
-        }
-
-        /**
          * Create a StatusInfo object from an existing subject certificate
          * and its corresponding CertId.
          *
@@ -487,21 +399,6 @@ final class StatusResponseManager {
         }
 
         /**
-         * Copy constructor (used primarily for rescheduling).
-         * This will do a member-wise copy with the exception for the
-         * responseData and extensions fields, which should not persist
-         * in a rescheduled fetch.
-         *
-         * @param orig the original {@code StatusInfo}
-         */
-        StatusInfo(StatusInfo orig) {
-            this.cert = orig.cert;
-            this.cid = orig.cid;
-            this.responder = orig.responder;
-            this.responseData = null;
-        }
-
-        /**
          * Return a String representation of the {@code StatusInfo}
          *
          * @return a {@code String} representation of this object
@@ -510,7 +407,7 @@ final class StatusResponseManager {
         public String toString() {
             return "StatusInfo:" + "\n\tCert: " +
                    this.cert.getSubjectX500Principal() +
-                   "\n\tSerial: " + this.cert.getSerialNumber() +
+                   "\n\tSerial: " + Debug.toString(this.cert.getSerialNumber()) +
                    "\n\tResponder: " + this.responder +
                    "\n\tResponse data: " +
                    (this.responseData != null ?
@@ -556,7 +453,7 @@ final class StatusResponseManager {
                 } else {
                     throw new IOException(
                             "Unable to find SingleResponse for SN " +
-                            cid.getSerialNumber());
+                            Debug.toString(cid.getSerialNumber()));
                 }
             } else {
                 nextUpdate = null;
@@ -571,7 +468,7 @@ final class StatusResponseManager {
      */
     class OCSPFetchCall implements Callable<StatusInfo> {
         StatusInfo statInfo;
-        CertStatusExtension.OCSPStatusRequest ocspRequest;
+        OCSPStatusRequest ocspRequest;
         List<Extension> extensions;
         List<ResponderId> responderIds;
 
@@ -585,7 +482,7 @@ final class StatusResponseManager {
          * @param request the {@code OCSPStatusRequest} containing any
          * responder IDs and extensions.
          */
-        public OCSPFetchCall(StatusInfo info, CertStatusExtension.OCSPStatusRequest request) {
+        public OCSPFetchCall(StatusInfo info, OCSPStatusRequest request) {
             statInfo = Objects.requireNonNull(info,
                     "Null StatusInfo not allowed");
             ocspRequest = Objects.requireNonNull(request,
@@ -607,7 +504,7 @@ final class StatusResponseManager {
             if (SSLLogger.isOn && SSLLogger.isOn("respmgr")) {
                 SSLLogger.fine(
                     "Starting fetch for SN " +
-                    statInfo.cid.getSerialNumber());
+                    Debug.toString(statInfo.cid.getSerialNumber()));
             }
             try {
                 ResponseCacheEntry cacheEntry;
@@ -692,52 +589,18 @@ final class StatusResponseManager {
                 if (SSLLogger.isOn && SSLLogger.isOn("respmgr")) {
                     SSLLogger.fine(
                         "Added response for SN " +
-                        certId.getSerialNumber() +
+                        Debug.toString(certId.getSerialNumber()) +
                         " to cache");
                 }
             }
         }
-
-        /**
-         * Determine the delay to use when scheduling the task that will
-         * update the OCSP response.  This is the shorter time between the
-         * cache lifetime and the nextUpdate.  If no nextUpdate is present
-         * in the response, then only the cache lifetime is used.
-         * If cache timeouts are disabled (a zero value) and there's no
-         * nextUpdate, then the entry is not cached and no rescheduling
-         * will take place.
-         *
-         * @param nextUpdate a {@code Date} object corresponding to the
-         *      next update time from a SingleResponse.
-         *
-         * @return the number of seconds of delay before the next fetch
-         *      should be executed.  A zero value means that the fetch
-         *      should happen immediately, while a value less than zero
-         *      indicates no rescheduling should be done.
-         */
-        private long getNextTaskDelay(Date nextUpdate) {
-            long delaySec;
-            int lifetime = getCacheLifetime();
-
-            if (nextUpdate != null) {
-                long nuDiffSec = (nextUpdate.getTime() -
-                        System.currentTimeMillis()) / 1000;
-                delaySec = lifetime > 0 ? Long.min(nuDiffSec, lifetime) :
-                        nuDiffSec;
-            } else {
-                delaySec = lifetime > 0 ? lifetime : -1;
-            }
-
-            return delaySec;
-        }
     }
 
-    static final StaplingParameters processStapling(
-            ServerHandshakeContext shc) {
+    static StaplingParameters processStapling(ServerHandshakeContext shc) {
         StaplingParameters params = null;
         SSLExtension ext = null;
-        CertStatusExtension.CertStatusRequestType type = null;
-        CertStatusExtension.CertStatusRequest req = null;
+        CertStatusRequestType type = null;
+        CertStatusRequest req = null;
         Map<X509Certificate, byte[]> responses;
 
         // If this feature has not been enabled, then no more processing
@@ -753,9 +616,9 @@ final class StatusResponseManager {
         // Check if the client has asserted the status_request[_v2] extension(s)
         Map<SSLExtension, SSLExtension.SSLExtensionSpec> exts =
                 shc.handshakeExtensions;
-        CertStatusExtension.CertStatusRequestSpec statReq = (CertStatusExtension.CertStatusRequestSpec)exts.get(
+        CertStatusRequestSpec statReq = (CertStatusRequestSpec)exts.get(
                 SSLExtension.CH_STATUS_REQUEST);
-        CertStatusExtension.CertStatusRequestV2Spec statReqV2 = (CertStatusExtension.CertStatusRequestV2Spec)
+        CertStatusRequestV2Spec statReqV2 = (CertStatusRequestV2Spec)
                 exts.get(SSLExtension.CH_STATUS_REQUEST_V2);
 
         // Determine which type of stapling we are doing and assert the
@@ -774,22 +637,22 @@ final class StatusResponseManager {
             ext = SSLExtension.CH_STATUS_REQUEST_V2;
             int ocspIdx = -1;
             int ocspMultiIdx = -1;
-            CertStatusExtension.CertStatusRequest[] reqItems = statReqV2.certStatusRequests;
+            CertStatusRequest[] reqItems = statReqV2.certStatusRequests;
             for (int pos = 0; (pos < reqItems.length &&
                     (ocspIdx == -1 || ocspMultiIdx == -1)); pos++) {
-                CertStatusExtension.CertStatusRequest item = reqItems[pos];
-                CertStatusExtension.CertStatusRequestType curType =
-                        CertStatusExtension.CertStatusRequestType.valueOf(item.statusType);
-                if (ocspIdx < 0 && curType == CertStatusExtension.CertStatusRequestType.OCSP) {
-                    CertStatusExtension.OCSPStatusRequest ocspReq = (CertStatusExtension.OCSPStatusRequest)item;
+                CertStatusRequest item = reqItems[pos];
+                CertStatusRequestType curType =
+                        CertStatusRequestType.valueOf(item.statusType);
+                if (ocspIdx < 0 && curType == CertStatusRequestType.OCSP) {
+                    OCSPStatusRequest ocspReq = (OCSPStatusRequest)item;
                     // We currently only accept empty responder ID lists
                     // but may support them in the future
                     if (ocspReq.responderIds.isEmpty()) {
                         ocspIdx = pos;
                     }
                 } else if (ocspMultiIdx < 0 &&
-                        curType == CertStatusExtension.CertStatusRequestType.OCSP_MULTI) {
-                    CertStatusExtension.OCSPStatusRequest ocspReq = (CertStatusExtension.OCSPStatusRequest)item;
+                        curType == CertStatusRequestType.OCSP_MULTI) {
+                    OCSPStatusRequest ocspReq = (OCSPStatusRequest)item;
                     // We currently only accept empty responder ID lists
                     // but may support them in the future
                     if (ocspReq.responderIds.isEmpty()) {
@@ -799,10 +662,10 @@ final class StatusResponseManager {
             }
             if (ocspMultiIdx >= 0) {
                 req = reqItems[ocspMultiIdx];
-                type = CertStatusExtension.CertStatusRequestType.valueOf(req.statusType);
+                type = CertStatusRequestType.valueOf(req.statusType);
             } else if (ocspIdx >= 0) {
                 req = reqItems[ocspIdx];
-                type = CertStatusExtension.CertStatusRequestType.valueOf(req.statusType);
+                type = CertStatusRequestType.valueOf(req.statusType);
             } else {
                 if (SSLLogger.isOn &&
                         SSLLogger.isOn("ssl,handshake")) {
@@ -826,13 +689,13 @@ final class StatusResponseManager {
                 SSLLogger.fine("SH Processing status_request extension");
             }
             ext = SSLExtension.CH_STATUS_REQUEST;
-            type = CertStatusExtension.CertStatusRequestType.valueOf(
+            type = CertStatusRequestType.valueOf(
                     statReq.statusRequest.statusType);
-            if (type == CertStatusExtension.CertStatusRequestType.OCSP) {
+            if (type == CertStatusRequestType.OCSP) {
                 // If the type is OCSP, then the request is guaranteed
                 // to be OCSPStatusRequest
-                CertStatusExtension.OCSPStatusRequest ocspReq =
-                        (CertStatusExtension.OCSPStatusRequest)statReq.statusRequest;
+                OCSPStatusRequest ocspReq =
+                        (OCSPStatusRequest)statReq.statusRequest;
                 if (ocspReq.responderIds.isEmpty()) {
                     req = ocspReq;
                 } else {
@@ -856,10 +719,10 @@ final class StatusResponseManager {
         }
 
         // Get the cert chain since we'll need it for OCSP checking
-        X509Authentication.X509Possession x509Possession = null;
+        X509Possession x509Possession = null;
         for (SSLPossession possession : shc.handshakePossessions) {
-            if (possession instanceof X509Authentication.X509Possession) {
-                x509Possession = (X509Authentication.X509Possession)possession;
+            if (possession instanceof X509Possession) {
+                x509Possession = (X509Possession)possession;
                 break;
             }
         }
@@ -881,9 +744,9 @@ final class StatusResponseManager {
             // type when it is TLS 1.3 so it always gets responses for
             // all certs it can.  This should not change the type field
             // in the StaplingParameters though.
-            CertStatusExtension.CertStatusRequestType fetchType =
+            CertStatusRequestType fetchType =
                     shc.negotiatedProtocol.useTLS13PlusSpec() ?
-                    CertStatusExtension.CertStatusRequestType.OCSP_MULTI : type;
+                    CertStatusRequestType.OCSP_MULTI : type;
             responses = statRespMgr.get(fetchType, req, certs,
                     shc.statusRespTimeout, TimeUnit.MILLISECONDS);
             if (!responses.isEmpty()) {
@@ -893,9 +756,9 @@ final class StatusResponseManager {
                 }
                 // If this RFC 6066-style stapling (SSL cert only) then the
                 // response cannot be zero length
-                if (type == CertStatusExtension.CertStatusRequestType.OCSP) {
+                if (type == CertStatusRequestType.OCSP) {
                     byte[] respDER = responses.get(certs[0]);
-                    if (respDER == null || respDER.length <= 0) {
+                    if (respDER == null || respDER.length == 0) {
                         if (SSLLogger.isOn &&
                                 SSLLogger.isOn("ssl,handshake")) {
                             SSLLogger.finest("Warning: Null or zero-length " +
@@ -920,7 +783,6 @@ final class StatusResponseManager {
                         "of the StatusResponseManager failed.  " +
                         "Stapling is disabled.");
             }
-            params = null;
         }
 
         return params;
@@ -932,12 +794,12 @@ final class StatusResponseManager {
      */
     static final class StaplingParameters {
         final SSLExtension statusRespExt;
-        final CertStatusExtension.CertStatusRequestType statReqType;
-        final CertStatusExtension.CertStatusRequest statReqData;
+        final CertStatusRequestType statReqType;
+        final CertStatusRequest statReqData;
         final Map<X509Certificate, byte[]> responseMap;
 
-        StaplingParameters(SSLExtension ext, CertStatusExtension.CertStatusRequestType type,
-                           CertStatusExtension.CertStatusRequest req, Map<X509Certificate, byte[]> responses) {
+        StaplingParameters(SSLExtension ext, CertStatusRequestType type,
+                CertStatusRequest req, Map<X509Certificate, byte[]> responses) {
             statusRespExt = ext;
             statReqType = type;
             statReqData = req;

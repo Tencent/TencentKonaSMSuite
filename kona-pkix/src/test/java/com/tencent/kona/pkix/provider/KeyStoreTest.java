@@ -1,7 +1,25 @@
+/*
+ * Copyright (C) 2022, 2023, Tencent. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License version 2 only, as
+ * published by the Free Software Foundation.
+ *
+ * This code is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * version 2 for more details (a copy is included in the LICENSE file that
+ * accompanied this code).
+ *
+ * You should have received a copy of the GNU General Public License version
+ * 2 along with this work; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
 package com.tencent.kona.pkix.provider;
 
 import com.tencent.kona.crypto.spec.SM2ParameterSpec;
-import com.tencent.kona.pkix.PKIXInsts;
 import com.tencent.kona.pkix.TestUtils;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
@@ -16,8 +34,10 @@ import java.security.KeyStore;
 import java.security.cert.X509Certificate;
 import java.security.interfaces.ECPrivateKey;
 import java.security.interfaces.RSAPrivateKey;
+import java.util.Base64;
 
 import static com.tencent.kona.pkix.TestUtils.PROVIDER;
+import static com.tencent.kona.pkix.TestUtils.keyStr;
 
 /**
  * The test for KeyStore.
@@ -40,7 +60,7 @@ public class KeyStoreTest {
     }
 
     private void testGetKeyStore(String type) throws Exception {
-        KeyStore keyStore = PKIXInsts.getKeyStore(type);
+        KeyStore keyStore = KeyStore.getInstance(type, "KonaPKIX");
         Assertions.assertEquals(
                 PROVIDER, keyStore.getProvider().getName());
         Assertions.assertEquals(type, keyStore.getType());
@@ -53,7 +73,7 @@ public class KeyStoreTest {
     }
 
     private void testCreateTrustStore(String type) throws Exception {
-        KeyStore keyStore = PKIXInsts.getKeyStore(type);
+        KeyStore keyStore = KeyStore.getInstance(type, "KonaPKIX");
         keyStore.load(null, null);
 
         keyStore.setCertificateEntry("ca-rsarsa",
@@ -100,7 +120,7 @@ public class KeyStoreTest {
     }
 
     private void testCreateKeyStore(String type) throws Exception {
-        KeyStore keyStore = PKIXInsts.getKeyStore(type);
+        KeyStore keyStore = KeyStore.getInstance(type, "KonaPKIX");
         keyStore.load(null, null);
 
         keyStore.setKeyEntry(
@@ -181,6 +201,10 @@ public class KeyStoreTest {
                 SM2ParameterSpec.instance().getCurve(),
                 ee_sm2sm2_sm2sm2_sm2sm2.getParams().getCurve());
 
+        RSAPrivateKey ca_rsarsa_encKey
+                = (RSAPrivateKey) keyStore.getKey(
+                        "ca-rsarsa_enc", PASSWD_CHARS);
+        Assertions.assertEquals("RSA", ca_rsarsa_encKey.getAlgorithm());
         ECPrivateKey ca_p256ecdsa_encKey
                 = (ECPrivateKey) keyStore.getKey(
                         "ca-p256ecdsa_enc", PASSWD_CHARS);
@@ -196,13 +220,53 @@ public class KeyStoreTest {
     }
 
     @Test
+    public void testCreatePKCS12KeyStoreLoadEncryptedKey() throws Exception {
+        KeyStore keyStore = KeyStore.getInstance("PKCS12", "KonaPKIX");
+        keyStore.load(null, null);
+
+        keyStore.setKeyEntry(
+                "ca-rsarsa_enc",
+                Base64.getMimeDecoder().decode(keyStr("ca-rsarsa_enc.key")),
+                TestUtils.certChainAsFiles("ca-rsarsa.crt"));
+        keyStore.setKeyEntry(
+                "ca-p256ecdsa_enc",
+                Base64.getMimeDecoder().decode(keyStr("ca-p256ecdsa_enc.key")),
+                TestUtils.certChainAsFiles("ca-p256ecdsa.crt"));
+        keyStore.setKeyEntry(
+                "ca-p256sm2_enc",
+                Base64.getMimeDecoder().decode(keyStr("ca-p256sm2_enc.key")),
+                TestUtils.certChainAsFiles("ca-p256sm2.crt"));
+        keyStore.setKeyEntry(
+                "ca-sm2sm2_enc",
+                Base64.getMimeDecoder().decode(keyStr("ca-sm2sm2_enc.key")),
+                TestUtils.certChainAsFiles("ca-sm2sm2.crt"));
+
+        RSAPrivateKey ca_rsarsa_encKey
+                = (RSAPrivateKey) keyStore.getKey(
+                        "ca-rsarsa_enc", PASSWD_CHARS);
+        Assertions.assertEquals("RSA", ca_rsarsa_encKey.getAlgorithm());
+        ECPrivateKey ca_p256ecdsa_encKey
+                = (ECPrivateKey) keyStore.getKey(
+                        "ca-p256ecdsa_enc", PASSWD_CHARS);
+        Assertions.assertEquals("EC", ca_p256ecdsa_encKey.getAlgorithm());
+        ECPrivateKey ca_p256sm2_encKey
+                = (ECPrivateKey) keyStore.getKey(
+                        "ca-p256sm2_enc", PASSWD_CHARS);
+        Assertions.assertEquals("EC", ca_p256sm2_encKey.getAlgorithm());
+        ECPrivateKey ca_sm2sm2_encKey
+                = (ECPrivateKey) keyStore.getKey(
+                        "ca-sm2sm2_enc", PASSWD_CHARS);
+        Assertions.assertEquals("EC", ca_sm2sm2_encKey.getAlgorithm());
+    }
+
+    @Test
     public void testSaveAndLoadKeyStore() throws Exception {
         testSaveAndLoadKeyStore("PKCS12");
         testSaveAndLoadKeyStore("JKS");
     }
 
     private void testSaveAndLoadKeyStore(String type) throws Exception {
-        KeyStore keyStore = PKIXInsts.getKeyStore(type);
+        KeyStore keyStore = KeyStore.getInstance(type, "KonaPKIX");
         keyStore.load(null, null);
 
         keyStore.setCertificateEntry("ca-rsarsa",
@@ -244,7 +308,7 @@ public class KeyStoreTest {
             keyStore.store(out, PASSWD_CHARS);
         }
 
-        KeyStore loadedKeyStore = PKIXInsts.getKeyStore(type);
+        KeyStore loadedKeyStore = KeyStore.getInstance(type, "KonaPKIX");
         try (FileInputStream keyStoreIn
                 = new FileInputStream(tempKeyStoreFile.toFile())) {
             loadedKeyStore.load(keyStoreIn, PASSWD_CHARS);
@@ -276,7 +340,7 @@ public class KeyStoreTest {
             String loadProvider) throws Exception {
         KeyStore keyStore = null;
         if ("JDK".equals(genProvider)) {
-            keyStore = PKIXInsts.getKeyStore(type);
+            keyStore = KeyStore.getInstance(type, "KonaPKIX");
         } else {
             keyStore = KeyStore.getInstance(type, genProvider);
         }
@@ -302,7 +366,7 @@ public class KeyStoreTest {
 
         KeyStore loadedKeyStore = null;
         if ("JDK".equals(loadProvider)) {
-            loadedKeyStore = PKIXInsts.getKeyStore(type);
+            loadedKeyStore = KeyStore.getInstance(type, "KonaPKIX");
         } else {
             loadedKeyStore = KeyStore.getInstance(type, loadProvider);
         }

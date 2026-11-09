@@ -1,9 +1,33 @@
+/*
+ * Copyright (c) 2022, 2023, Oracle and/or its affiliates. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License version 2 only, as
+ * published by the Free Software Foundation.  Oracle designates this
+ * particular file as subject to the "Classpath" exception as provided
+ * by Oracle in the LICENSE file that accompanied this code.
+ *
+ * This code is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * version 2 for more details (a copy is included in the LICENSE file that
+ * accompanied this code).
+ *
+ * You should have received a copy of the GNU General Public License version
+ * 2 along with this work; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ *
+ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
+ * or visit www.oracle.com if you need additional information or have any
+ * questions.
+ */
+
 package com.tencent.kona.sun.security.ssl;
 
 import com.tencent.kona.crypto.CryptoInsts;
 import com.tencent.kona.crypto.spec.SM2KeyAgreementParamSpec;
-import com.tencent.kona.crypto.util.Constants;
-import com.tencent.kona.ssl.SSLUtils;
+import com.tencent.kona.sun.security.ssl.TLCPAuthentication.TLCPPossession;
 import com.tencent.kona.sun.security.util.ECUtil;
 
 import javax.crypto.KeyAgreement;
@@ -88,12 +112,11 @@ public class SM2EKeyExchange {
         final ECPublicKey popEncPublicKey;
         final NamedGroup namedGroup;
 
-        SM2EPossession(TLCPAuthentication.TLCPPossession tlcpPossession,
+        SM2EPossession(TLCPPossession tlcpPossession,
                        NamedGroup namedGroup, SecureRandom random) {
             try {
-                KeyPairGenerator kpg
-                        = SSLUtils.getECKeyPairGenerator(namedGroup.name);
-                kpg.initialize(namedGroup.keAlgParamSpec, null);
+                KeyPairGenerator kpg = KeyPairGenerator.getInstance("EC");
+                kpg.initialize(namedGroup.keAlgParamSpec, random);
                 KeyPair kp = kpg.generateKeyPair();
                 ephemeralPrivateKey = (ECPrivateKey) kp.getPrivate();
                 ephemeralPublicKey = (ECPublicKey)kp.getPublic();
@@ -108,10 +131,9 @@ public class SM2EKeyExchange {
 
         @Override
         public byte[] encode() {
-            byte[] encodedPoint = ECUtil.encodePoint(
+            return ECUtil.encodePoint(
                     ephemeralPublicKey.getW(),
                     ephemeralPublicKey.getParams().getCurve());
-            return encodedPoint;
         }
 
         // called by ClientHandshaker with either the server's static or
@@ -121,10 +143,8 @@ public class SM2EKeyExchange {
                 throws SSLHandshakeException {
             try {
                 SM2KeyAgreementParamSpec params = new SM2KeyAgreementParamSpec(
-                        Constants.defaultId(),
                         popEncPrivateKey,
                         popEncPublicKey,
-                        Constants.defaultId(),
                         peerEphemeralPublicKey,
                         isInitiator,
                         32);
@@ -231,9 +251,9 @@ public class SM2EKeyExchange {
             }
 
             ServerHandshakeContext shc = (ServerHandshakeContext) context;
-            TLCPAuthentication.TLCPPossession tlcpPossession = null;
-            if (shc.interimAuthn instanceof TLCPAuthentication.TLCPPossession) {
-                tlcpPossession = ((TLCPAuthentication.TLCPPossession) shc.interimAuthn);
+            TLCPPossession tlcpPossession = null;
+            if (shc.interimAuthn instanceof TLCPPossession) {
+                tlcpPossession = ((TLCPPossession) shc.interimAuthn);
             }
             if (preferableNamedGroup == NamedGroup.CURVESM2) {
                 return new SM2EPossession(tlcpPossession,

@@ -1,8 +1,25 @@
+/*
+ * Copyright (C) 2022, 2026, Tencent. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License version 2 only, as
+ * published by the Free Software Foundation.
+ *
+ * This code is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * version 2 for more details (a copy is included in the LICENSE file that
+ * accompanied this code).
+ *
+ * You should have received a copy of the GNU General Public License version
+ * 2 along with this work; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
 package com.tencent.kona.ssl.demo;
 
 import com.tencent.kona.crypto.CryptoInsts;
-import com.tencent.kona.pkix.PKIXInsts;
-import com.tencent.kona.ssl.SSLInsts;
 import com.tencent.kona.ssl.TestUtils;
 import com.tencent.kona.sun.security.x509.SMCertificate;
 import org.apache.http.client.methods.CloseableHttpResponse;
@@ -41,6 +58,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.security.KeyFactory;
 import java.security.KeyStore;
@@ -233,13 +251,22 @@ public class TLCPWithoutCertValidationDemo {
             "aaiEOTrMdFQ5OFFtufGi5VPem396J75x04aWvRsB22OQaWLDD9YUvtZA";
 
     private static final String PASSWORD = "password";
-    private static final String TRUSTSTORE = "truststore";
-    private static final String KEYSTORE = "keystore";
+
+    private static final Path BASE_DIR = Paths.get("build");
+    private static final Path TRUSTSTORE = BASE_DIR.resolve("truststore");
+    private static final Path KEYSTORE = BASE_DIR.resolve("keystore");
 
     @BeforeAll
     public static void setup() throws Exception {
         // Output debug info.
 //        System.setProperty("com.tencent.kona.ssl.debug", "all");
+
+        // This demo's hardcoded sign/enc certificates use the legacy
+        // cross-subject double-certificate form (CN=tlcp-server-sign /
+        // CN=tlcp-server-enc). The demo illustrates a custom, no-validation
+        // trust manager rather than the TLCP role-separation handling, so run
+        // it with the legacy dual-certificate compat behavior enabled.
+        System.setProperty("com.tencent.kona.ssl.tlcpDualCertCompat", "true");
 
         // Add providers.
         TestUtils.addProviders();
@@ -260,11 +287,11 @@ public class TLCPWithoutCertValidationDemo {
 
     private static void createTrustStoreFile(String caStr, String caId)
             throws Exception {
-        KeyStore trustStore = PKIXInsts.getKeyStore("PKCS12");
+        KeyStore trustStore = KeyStore.getInstance("PKCS12", "KonaPKIX");
         trustStore.load(null, null);
         trustStore.setCertificateEntry("tlcp-trust-demo", loadCert(caStr, caId));
         try (FileOutputStream out = new FileOutputStream(
-                Paths.get(TRUSTSTORE).toFile())) {
+                TRUSTSTORE.toFile())) {
             trustStore.store(out, PASSWORD.toCharArray());
         }
     }
@@ -273,7 +300,7 @@ public class TLCPWithoutCertValidationDemo {
             String signEeStr, String signEeId, String signEeKeyStr,
             String encEeStr, String encEeId, String encEeKeyStr)
             throws Exception {
-        KeyStore keyStore = PKIXInsts.getKeyStore("PKCS12");
+        KeyStore keyStore = KeyStore.getInstance("PKCS12", "KonaPKIX");
         keyStore.load(null, null);
 
         keyStore.setKeyEntry("tlcp-sign-ee-demo",
@@ -286,15 +313,15 @@ public class TLCPWithoutCertValidationDemo {
                 new Certificate[] { loadCert(encEeStr, encEeId) } );
 
         try (FileOutputStream out = new FileOutputStream(
-                Paths.get(KEYSTORE).toFile())) {
+                KEYSTORE.toFile())) {
             keyStore.store(out, PASSWORD.toCharArray());
         }
     }
 
     private static X509Certificate loadCert(String certPEM, String id)
             throws Exception {
-        CertificateFactory certFactory = PKIXInsts.getCertificateFactory(
-                "X.509");
+        CertificateFactory certFactory = CertificateFactory.getInstance(
+                "X.509", "KonaPKIX");
         X509Certificate x509Cert = (X509Certificate) certFactory.generateCertificate(
                 new ByteArrayInputStream(certPEM.getBytes()));
 
@@ -309,18 +336,19 @@ public class TLCPWithoutCertValidationDemo {
     private static PrivateKey loadPrivateKey(String keyPEM) throws Exception {
         PKCS8EncodedKeySpec privateKeySpec = new PKCS8EncodedKeySpec(
                 Base64.getMimeDecoder().decode(keyPEM));
-        KeyFactory keyFactory = CryptoInsts.getKeyFactory("EC");
+        KeyFactory keyFactory = KeyFactory.getInstance("EC", CryptoInsts.PROV);
         return keyFactory.generatePrivate(privateKeySpec);
     }
 
     @AfterAll
     public static void clean() throws IOException {
+        System.clearProperty("com.tencent.kona.ssl.tlcpDualCertCompat");
         deleteStoreFiles();
     }
 
     private static void deleteStoreFiles() throws IOException {
-        Files.deleteIfExists(Paths.get(TRUSTSTORE));
-        Files.deleteIfExists(Paths.get(KEYSTORE));
+        Files.deleteIfExists(TRUSTSTORE);
+        Files.deleteIfExists(KEYSTORE);
     }
 
     @Test
@@ -382,12 +410,13 @@ public class TLCPWithoutCertValidationDemo {
 
     private static SSLContext createContext() throws Exception {
         // Load trust store
-        KeyStore trustStore = PKIXInsts.getKeyStore("PKCS12");
-        try (FileInputStream keyStoreIn = new FileInputStream(TRUSTSTORE)) {
+        KeyStore trustStore = KeyStore.getInstance("PKCS12", "KonaPKIX");
+        try (FileInputStream keyStoreIn = new FileInputStream(
+                TRUSTSTORE.toFile())) {
             trustStore.load(keyStoreIn, PASSWORD.toCharArray());
         }
 
-        TrustManagerFactory tmf = SSLInsts.getTrustManagerFactory("PKIX");
+        TrustManagerFactory tmf = TrustManagerFactory.getInstance("PKIX", "KonaSSL");
         tmf.init(trustStore);
 
         // Create the custom trust managers with the existing trust managers.
@@ -401,14 +430,15 @@ public class TLCPWithoutCertValidationDemo {
         }
 
         // Load key store
-        KeyStore keyStore = PKIXInsts.getKeyStore("PKCS12");
-        try (FileInputStream keyStoreIn = new FileInputStream(KEYSTORE)) {
+        KeyStore keyStore = KeyStore.getInstance("PKCS12", "KonaPKIX");
+        try (FileInputStream keyStoreIn = new FileInputStream(
+                KEYSTORE.toFile())) {
             keyStore.load(keyStoreIn, PASSWORD.toCharArray());
         }
-        KeyManagerFactory kmf = SSLInsts.getKeyManagerFactory("NewSunX509");
+        KeyManagerFactory kmf = KeyManagerFactory.getInstance("NewSunX509", "KonaSSL");
         kmf.init(keyStore, PASSWORD.toCharArray());
 
-        SSLContext context = SSLInsts.getSSLContext("TLCPv1.1");
+        SSLContext context = SSLContext.getInstance("TLCPv1.1", "KonaSSL");
         context.init(kmf.getKeyManagers(), trustManagers, new SecureRandom());
         return context;
     }

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2003, 2021, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2003, 2023, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -384,8 +384,8 @@ public final class OCSPResponse {
     }
 
     void verify(List<CertId> certIds, IssuerInfo issuerInfo,
-                X509Certificate responderCert, Date date, byte[] nonce,
-                String variant)
+            X509Certificate responderCert, Date date, byte[] nonce,
+            String variant)
             throws CertPathValidatorException
     {
         switch (responseStatus) {
@@ -416,7 +416,8 @@ public final class OCSPResponse {
             }
             if (debug != null) {
                 debug.println("Status of certificate (with serial number " +
-                        certId.getSerialNumber() + ") is: " + sr.getCertStatus());
+                    Debug.toString(certId.getSerialNumber()) +
+                    ") is: " + sr.getCertStatus());
             }
         }
 

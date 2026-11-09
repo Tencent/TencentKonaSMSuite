@@ -1,9 +1,27 @@
+/*
+ * Copyright (C) 2022, 2024, Tencent. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License version 2 only, as
+ * published by the Free Software Foundation.
+ *
+ * This code is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * version 2 for more details (a copy is included in the LICENSE file that
+ * accompanied this code).
+ *
+ * You should have received a copy of the GNU General Public License version
+ * 2 along with this work; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
 package com.tencent.kona.ssl;
 
 import com.tencent.kona.crypto.CryptoInsts;
 import com.tencent.kona.crypto.KonaCryptoProvider;
 import com.tencent.kona.pkix.KonaPKIXProvider;
-import com.tencent.kona.pkix.PKIXInsts;
 
 import javax.crypto.Cipher;
 import javax.crypto.EncryptedPrivateKeyInfo;
@@ -76,9 +94,15 @@ public class TestUtils {
     }
 
     public static void addProviders() {
-        Security.addProvider(new KonaCryptoProvider());
-        Security.addProvider(new KonaPKIXProvider());
-        Security.addProvider(new KonaSSLProvider());
+        Security.addProvider(CryptoInsts.PROV);
+        Security.addProvider(KonaPKIXProvider.instance());
+        Security.addProvider(KonaSSLProvider.instance());
+    }
+
+    public static void insertProvidersAtTop() {
+        Security.insertProviderAt(CryptoInsts.PROV, 1);
+        Security.insertProviderAt(KonaPKIXProvider.instance(), 2);
+        Security.insertProviderAt(KonaSSLProvider.instance(), 3);
     }
 
     public static Path resFilePath(String resource) {
@@ -322,7 +346,7 @@ public class TestUtils {
     public static KeyStore trustStore(String[] aliases, String[] certStrs)
             throws KeyStoreException, CertificateException, IOException,
             NoSuchAlgorithmException, NoSuchProviderException {
-        KeyStore keyStore = PKIXInsts.getKeyStore("PKCS12");
+        KeyStore keyStore = KeyStore.getInstance("PKCS12", "KonaPKIX");
         keyStore.load(null, null);
 
         for (int i = 0; i < aliases.length; i++) {
@@ -334,7 +358,7 @@ public class TestUtils {
 
     public static KeyStore keyStore(String alias, String keyStr,
             char[] password, String[] certStrs) throws Exception {
-        KeyStore keyStore = PKIXInsts.getKeyStore("PKCS12");;
+        KeyStore keyStore = KeyStore.getInstance("PKCS12", "KonaPKIX");;
         keyStore.load(null, null);
 
         keyStore.setKeyEntry(
@@ -353,29 +377,6 @@ public class TestUtils {
         } catch (IOException e) {
             throw new RuntimeException("Get free port failed!", e);
         }
-    }
-
-    public static void checkThrowable(Class<? extends Throwable> throwableClass,
-                                      Executable executable,
-                                      boolean requiredExpectedException) {
-        try {
-            executable.execute();
-            if (requiredExpectedException) {
-                throw new AssertionError("Expected exception did not raise");
-            } else {
-                System.out.println("Expected exception did not raise, " +
-                        "though that's not a matter");
-            }
-        } catch(Throwable e) {
-            if (!throwableClass.isInstance(e)) {
-                throw new AssertionError("Unexpected exception: ", e);
-            }
-        }
-    }
-
-    public static void checkThrowable(Class<? extends Throwable> throwableClass,
-                                      Executable executable) {
-        checkThrowable(throwableClass, executable, true);
     }
 
     public static void repeatTaskParallelly(Callable<Void> task, int count)

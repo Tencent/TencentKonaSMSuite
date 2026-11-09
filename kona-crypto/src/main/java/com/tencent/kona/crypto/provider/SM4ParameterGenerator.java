@@ -1,7 +1,28 @@
+/*
+ * Copyright (C) 2022, 2023, Tencent. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation. Tencent designates
+ * this particular file as subject to the "Classpath" exception as provided
+ * in the LICENSE file that accompanied this code.
+ *
+ * This code is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License version 2 for more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program; if not, write to the Free Software Foundation, Inc.,
+ * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
 package com.tencent.kona.crypto.provider;
 
 import com.tencent.kona.crypto.CryptoInsts;
 import com.tencent.kona.crypto.util.Constants;
+import com.tencent.kona.sun.security.jca.JCAUtil;
 
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.IvParameterSpec;
@@ -13,7 +34,7 @@ import java.security.ProviderException;
 import java.security.SecureRandom;
 import java.security.spec.AlgorithmParameterSpec;
 
-public class SM4ParameterGenerator extends AlgorithmParameterGeneratorSpi {
+public final class SM4ParameterGenerator extends AlgorithmParameterGeneratorSpi {
 
     private SM4GenParameterSpec paramSpec;
     private SecureRandom random;
@@ -41,7 +62,7 @@ public class SM4ParameterGenerator extends AlgorithmParameterGeneratorSpi {
     @Override
     protected AlgorithmParameters engineGenerateParameters() {
         if (random == null) {
-            random = new SecureRandom();
+            random = JCAUtil.getSecureRandom();
         }
 
         return paramSpec.getParamSpecClass().equals(IvParameterSpec.class)

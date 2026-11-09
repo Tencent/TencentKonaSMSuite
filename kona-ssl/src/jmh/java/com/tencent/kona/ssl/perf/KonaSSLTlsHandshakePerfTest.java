@@ -29,6 +29,8 @@ import com.tencent.kona.ssl.interop.ContextProtocol;
 import com.tencent.kona.ssl.interop.FileCert;
 import com.tencent.kona.ssl.interop.HashAlgorithm;
 import com.tencent.kona.ssl.interop.KeyAlgorithm;
+import com.tencent.kona.ssl.interop.Protocol;
+import com.tencent.kona.ssl.interop.Provider;
 import com.tencent.kona.ssl.interop.SignatureAlgorithm;
 import com.tencent.kona.ssl.interop.Utilities;
 import com.tencent.kona.ssl.TestUtils;
@@ -55,7 +57,7 @@ import java.nio.ByteBuffer;
 import java.util.concurrent.TimeUnit;
 
 @Warmup(iterations = 5, time = 5)
-@Measurement(iterations = 5, time = 10)
+@Measurement(iterations = 5, time = 5)
 @BenchmarkMode(Mode.Throughput)
 @Fork(value = 2, jvmArgsAppend = {"-server", "-Xms2048M", "-Xmx2048M", "-XX:+UseG1GC"})
 @Threads(1)
@@ -63,23 +65,23 @@ import java.util.concurrent.TimeUnit;
 @State(Scope.Benchmark)
 public class KonaSSLTlsHandshakePerfTest {
 
-    private static final FileCert SM_INTCA_CERT = new FileCert(
-            KeyAlgorithm.EC, SignatureAlgorithm.SM2, HashAlgorithm.SM3,
-            "intca-sm2sm2-sm2sm2.crt",
-            "intca-sm2sm2-sm2sm2.key");
-    private static final FileCert SM_EE_CERT = new FileCert(
-            KeyAlgorithm.EC, SignatureAlgorithm.SM2, HashAlgorithm.SM3,
-            "ee-sm2sm2-sm2sm2-sm2sm2.crt",
-            "ee-sm2sm2-sm2sm2-sm2sm2.key");
+    private static final FileCert ECDSA_INTCA_CERT = new FileCert(
+            KeyAlgorithm.EC, SignatureAlgorithm.ECDSA, HashAlgorithm.SHA256,
+            "intca-p256ecdsa-p256ecdsa.crt",
+            "intca-p256ecdsa-p256ecdsa.key");
+    private static final FileCert ECDSA_EE_CERT = new FileCert(
+            KeyAlgorithm.EC, SignatureAlgorithm.ECDSA, HashAlgorithm.SHA256,
+            "ee-p256ecdsa-p256ecdsa-p256ecdsa.crt",
+            "ee-p256ecdsa-p256ecdsa-p256ecdsa.key");
 
     private static final CertTuple CERT_TUPLE = new CertTuple(
-            SM_INTCA_CERT, SM_EE_CERT);
+            ECDSA_INTCA_CERT, ECDSA_EE_CERT);
 
     static {
-        System.setProperty("com.tencent.kona.ssl.namedGroups", "curvesm2");
-        System.setProperty("com.tencent.kona.ssl.client.signatureSchemes", "sm2sig_sm3");
+        System.setProperty("com.tencent.kona.ssl.namedGroups", "secp256r1");
+        System.setProperty("com.tencent.kona.ssl.client.signatureSchemes", "ecdsa_secp256r1_sha256");
 
-        TestUtils.addProviders();
+        TestUtils.insertProvidersAtTop();
     }
 
     private SSLContext serverContext;
@@ -96,7 +98,7 @@ public class KonaSSLTlsHandshakePerfTest {
     private ByteBuffer cTOs = ByteBuffer.allocateDirect(1 << 16);
     private ByteBuffer sTOc = ByteBuffer.allocateDirect(1 << 16);
 
-    @Param({"TLSv1.3"})
+    @Param({"TLSv1.3", "TLSv1.2"})
     String protocol;
 
     @Param({"false", "true"})
@@ -104,9 +106,9 @@ public class KonaSSLTlsHandshakePerfTest {
 
     @Setup(Level.Trial)
     public void init() throws Exception {
-        serverContext = Utilities.createSSLContext(
+        serverContext = Utilities.createSSLContext(Provider.KONA,
                 ContextProtocol.TLS, CERT_TUPLE);
-        clientContext = Utilities.createSSLContext(
+        clientContext = Utilities.createSSLContext(Provider.KONA,
                 ContextProtocol.TLS, CERT_TUPLE);
     }
 
@@ -179,9 +181,16 @@ public class KonaSSLTlsHandshakePerfTest {
          */
         clientEngine = clientContext.createSSLEngine("client", 80);
         clientEngine.setUseClientMode(true);
+
         clientEngine.setEnabledProtocols(new String[] {protocol});
-        clientEngine.setEnabledCipherSuites(
-                new String[] {CipherSuite.TLS_SM4_GCM_SM3.name()});
+
+        String cipherSuite = null;
+        if (Protocol.TLSV1_3.name.equals(protocol)) {
+            cipherSuite = CipherSuite.TLS_AES_128_GCM_SHA256.name();
+        } else {
+            cipherSuite = CipherSuite.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256.name();
+        }
+        clientEngine.setEnabledCipherSuites(new String[] {cipherSuite});
     }
 
     private HandshakeStatus checkResult(SSLEngine engine, SSLEngineResult result) {

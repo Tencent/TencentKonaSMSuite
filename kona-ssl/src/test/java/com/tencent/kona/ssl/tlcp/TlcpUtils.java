@@ -1,3 +1,22 @@
+/*
+ * Copyright (C) 2022, 2026, Tencent. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License version 2 only, as
+ * published by the Free Software Foundation.
+ *
+ * This code is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * version 2 for more details (a copy is included in the LICENSE file that
+ * accompanied this code).
+ *
+ * You should have received a copy of the GNU General Public License version
+ * 2 along with this work; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
 package com.tencent.kona.ssl.tlcp;
 
 import com.tencent.kona.ssl.interop.FileCert;
@@ -63,4 +82,30 @@ public class TlcpUtils {
             "tlcp",
             "tlcp-client-enc.crt",
             "tlcp-client-enc.key");
+
+    public static final String DUAL_CERT_COMPAT_PROP
+            = "com.tencent.kona.ssl.tlcpDualCertCompat";
+
+    public interface ThrowingRunnable {
+        void run() throws Exception;
+    }
+
+    // Run an action with the legacy TLCP certificate handling enabled. By
+    // default a single certificate serving both the sign and enc roles, and
+    // dual-keyUsage certificates, are rejected; these forms are only supported
+    // in the compat mode gated by this system property.
+    public static void withDualCertCompat(ThrowingRunnable action)
+            throws Exception {
+        String prev = System.getProperty(DUAL_CERT_COMPAT_PROP);
+        System.setProperty(DUAL_CERT_COMPAT_PROP, "true");
+        try {
+            action.run();
+        } finally {
+            if (prev == null) {
+                System.clearProperty(DUAL_CERT_COMPAT_PROP);
+            } else {
+                System.setProperty(DUAL_CERT_COMPAT_PROP, prev);
+            }
+        }
+    }
 }

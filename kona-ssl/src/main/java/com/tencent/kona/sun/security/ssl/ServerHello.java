@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2015, 2022, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2015, 2025, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -45,7 +45,11 @@ import javax.net.ssl.SSLProtocolException;
 
 import com.tencent.kona.java.util.HexFormat;
 import com.tencent.kona.sun.security.ssl.CipherSuite.KeyExchange;
+import com.tencent.kona.sun.security.ssl.ClientHello.ClientHelloMessage;
+import com.tencent.kona.sun.security.ssl.SSLCipher.SSLReadCipher;
+import com.tencent.kona.sun.security.ssl.SSLCipher.SSLWriteCipher;
 import com.tencent.kona.sun.security.ssl.SSLHandshake.HandshakeMessage;
+import com.tencent.kona.sun.security.ssl.SupportedVersionsExtension.SHSupportedVersionsSpec;
 
 /**
  * Pack of the ServerHello/HelloRetryRequest handshake message.
@@ -93,7 +97,7 @@ final class ServerHello {
         // The HelloRetryRequest producer needs to use the ClientHello message
         // for cookie generation.  Please don't use this field for other
         // purpose unless it is really necessary.
-        final ClientHello.ClientHelloMessage clientHello;
+        final ClientHelloMessage clientHello;
 
         // Reserved for HelloRetryRequest consumer.  Please don't use this
         // field for other purpose unless it is really necessary.
@@ -102,7 +106,7 @@ final class ServerHello {
         ServerHelloMessage(HandshakeContext context,
                 ProtocolVersion serverVersion, SessionId sessionId,
                 CipherSuite cipherSuite, RandomCookie serverRandom,
-                ClientHello.ClientHelloMessage clientHello) {
+                ClientHelloMessage clientHello) {
             super(context);
 
             this.serverVersion = serverVersion;
@@ -261,7 +265,7 @@ final class ServerHello {
                 HandshakeMessage message) throws IOException {
             // The producing happens in server side only.
             ServerHandshakeContext shc = (ServerHandshakeContext)context;
-            ClientHello.ClientHelloMessage clientHello = (ClientHello.ClientHelloMessage)message;
+            ClientHelloMessage clientHello = (ClientHelloMessage)message;
 
             // If client hasn't specified a session we can resume, start a
             // new one and choose its cipher suite and compression options,
@@ -270,13 +274,6 @@ final class ServerHello {
                 if (!shc.sslConfig.enableSessionCreation) {
                     throw new SSLException(
                         "Not resumption, and no new session is allowed");
-                }
-
-                if (shc.localSupportedSignAlgs == null) {
-                    shc.localSupportedSignAlgs =
-                        SignatureScheme.getSupportedAlgorithms(
-                                shc.sslConfig,
-                                shc.algorithmConstraints, shc.activeProtocols);
                 }
 
                 SSLSessionImpl session =
@@ -322,8 +319,10 @@ final class ServerHello {
                 }
 
                 if ((ke != null) &&
-                        (shc.sslConfig.clientAuthType !=
-                                ClientAuthType.CLIENT_AUTH_NONE) &&
+                        (shc.sslConfig.clientAuthType != ClientAuthType.CLIENT_AUTH_NONE
+                                // TLCP ECDHE cipher suites must require client's certificates
+                                || shc.negotiatedCipherSuite == CipherSuite.TLCP_ECDHE_SM4_GCM_SM3
+                                || shc.negotiatedCipherSuite == CipherSuite.TLCP_ECDHE_SM4_CBC_SM3) &&
                         !shc.negotiatedCipherSuite.isAnonymous()) {
                     for (SSLHandshake hs :
                             ke.getRelatedHandshakers(shc)) {
@@ -401,7 +400,7 @@ final class ServerHello {
 
         private static KeyExchangeProperties chooseCipherSuite(
                 ServerHandshakeContext shc,
-                ClientHello.ClientHelloMessage clientHello) throws IOException {
+                ClientHelloMessage clientHello) throws IOException {
             List<CipherSuite> preferred;
             List<CipherSuite> proposed;
             if (shc.sslConfig.preferLocalCipherSuites) {
@@ -499,7 +498,7 @@ final class ServerHello {
                 HandshakeMessage message) throws IOException {
             // The producing happens in server side only.
             ServerHandshakeContext shc = (ServerHandshakeContext)context;
-            ClientHello.ClientHelloMessage clientHello = (ClientHello.ClientHelloMessage)message;
+            ClientHelloMessage clientHello = (ClientHelloMessage)message;
 
             SSLSessionContextImpl sessionCache = (SSLSessionContextImpl)
                     shc.sslContext.engineGetServerSessionContext();
@@ -511,13 +510,6 @@ final class ServerHello {
                 if (!shc.sslConfig.enableSessionCreation) {
                     throw new SSLException(
                         "Not resumption, and no new session is allowed");
-                }
-
-                if (shc.localSupportedSignAlgs == null) {
-                    shc.localSupportedSignAlgs =
-                        SignatureScheme.getSupportedAlgorithms(
-                                shc.sslConfig,
-                                shc.algorithmConstraints, shc.activeProtocols);
                 }
 
                 SSLSessionImpl session =
@@ -627,7 +619,7 @@ final class ServerHello {
                     "TlsIv", null);
             IvParameterSpec readIv =
                     new IvParameterSpec(readIvSecret.getEncoded());
-            SSLCipher.SSLReadCipher readCipher;
+            SSLReadCipher readCipher;
             try {
                 readCipher =
                     shc.negotiatedCipherSuite.bulkCipher.createReadCipher(
@@ -661,7 +653,7 @@ final class ServerHello {
                     "TlsIv", null);
             IvParameterSpec writeIv =
                     new IvParameterSpec(writeIvSecret.getEncoded());
-            SSLCipher.SSLWriteCipher writeCipher;
+            SSLWriteCipher writeCipher;
             try {
                 writeCipher =
                     shc.negotiatedCipherSuite.bulkCipher.createWriteCipher(
@@ -699,7 +691,7 @@ final class ServerHello {
 
         private static CipherSuite chooseCipherSuite(
                 ServerHandshakeContext shc,
-                ClientHello.ClientHelloMessage clientHello) {
+                ClientHelloMessage clientHello) {
             List<CipherSuite> preferred;
             List<CipherSuite> proposed;
             if (shc.sslConfig.preferLocalCipherSuites) {
@@ -761,7 +753,7 @@ final class ServerHello {
         public byte[] produce(ConnectionContext context,
                 HandshakeMessage message) throws IOException {
             ServerHandshakeContext shc = (ServerHandshakeContext) context;
-            ClientHello.ClientHelloMessage clientHello = (ClientHello.ClientHelloMessage) message;
+            ClientHelloMessage clientHello = (ClientHelloMessage) message;
 
             // negotiate the cipher suite.
             CipherSuite cipherSuite =
@@ -797,6 +789,15 @@ final class ServerHello {
             hhrm.write(shc.handshakeOutput);
             shc.handshakeOutput.flush();
 
+            // In TLS1.3 middlebox compatibility mode the server sends a
+            // dummy change_cipher_spec record immediately after its
+            // first handshake message. This may either be after
+            // a ServerHello or a HelloRetryRequest.
+            // (RFC 8446, Appendix D.4)
+            shc.conContext.outputRecord.changeWriteCiphers(
+                SSLWriteCipher.nullTlsWriteCipher(),
+                    (clientHello.sessionId.length() != 0));
+
             // Stateless, shall we clean up the handshake context as well?
             shc.handshakeHash.finish();     // forgot about the handshake hash
             shc.handshakeExtensions.clear();
@@ -824,7 +825,7 @@ final class ServerHello {
         public byte[] produce(ConnectionContext context,
                 HandshakeMessage message) throws IOException {
             ServerHandshakeContext shc = (ServerHandshakeContext) context;
-            ClientHello.ClientHelloMessage clientHello = (ClientHello.ClientHelloMessage) message;
+            ClientHelloMessage clientHello = (ClientHelloMessage) message;
 
             // negotiate the cipher suite.
             CipherSuite cipherSuite = shc.negotiatedCipherSuite;
@@ -904,8 +905,8 @@ final class ServerHello {
             helloRetryRequest.extensions.consumeOnLoad(chc, extTypes);
 
             ProtocolVersion serverVersion;
-            SupportedVersionsExtension.SHSupportedVersionsSpec svs =
-                    (SupportedVersionsExtension.SHSupportedVersionsSpec)chc.handshakeExtensions.get(
+            SHSupportedVersionsSpec svs =
+                    (SHSupportedVersionsSpec)chc.handshakeExtensions.get(
                             SSLExtension.HRR_SUPPORTED_VERSIONS);
             if (svs != null) {
                 serverVersion =            // could be null
@@ -932,6 +933,10 @@ final class ServerHello {
                     "Negotiated protocol version: " + serverVersion.name);
             }
 
+            // Protocol version is negotiated, update locally supportedAdd commentMore actions
+            // signature schemes according to the protocol being used.
+            SignatureScheme.updateHandshakeLocalSupportedAlgs(chc);
+
             // TLS 1.3 key share extension may have produced client
             // possessions for TLS 1.3 key exchanges.
             //
@@ -956,8 +961,8 @@ final class ServerHello {
             serverHello.extensions.consumeOnLoad(chc, extTypes);
 
             ProtocolVersion serverVersion;
-            SupportedVersionsExtension.SHSupportedVersionsSpec svs =
-                    (SupportedVersionsExtension.SHSupportedVersionsSpec)chc.handshakeExtensions.get(
+            SHSupportedVersionsSpec svs =
+                    (SHSupportedVersionsSpec)chc.handshakeExtensions.get(
                             SSLExtension.SH_SUPPORTED_VERSIONS);
             if (svs != null) {
                 serverVersion =            // could be null
@@ -983,6 +988,10 @@ final class ServerHello {
                     "Negotiated protocol version: " + serverVersion.name);
             }
 
+            // Protocol version is negotiated, update locally supported
+            // signature schemes according to the protocol being used.
+            SignatureScheme.updateHandshakeLocalSupportedAlgs(chc);
+
             if (serverHello.serverRandom.isVersionDowngrade(chc)) {
                 throw chc.conContext.fatal(Alert.ILLEGAL_PARAMETER,
                     "A potential protocol version downgrade attack");
@@ -1000,11 +1009,7 @@ final class ServerHello {
                     d12HandshakeConsumer.consume(chc, serverHello);
                 }
             } else {
-                if (serverVersion.isTLCP11()) {
-                    chc.handshakePossessions.clear();
-
-                    TLCPServerHello.tlcpHandshakeConsumer.consume(chc, serverHello);
-                } else if (serverVersion.useTLS13PlusSpec()) {
+                if (serverVersion.useTLS13PlusSpec()) {
                     t13HandshakeConsumer.consume(chc, serverHello);
                 } else {
                     // TLS 1.3 key share extension may have produced client
@@ -1314,7 +1319,7 @@ final class ServerHello {
                     "TlsIv", null);
             IvParameterSpec readIv =
                     new IvParameterSpec(readIvSecret.getEncoded());
-            SSLCipher.SSLReadCipher readCipher;
+            SSLReadCipher readCipher;
             try {
                 readCipher =
                     chc.negotiatedCipherSuite.bulkCipher.createReadCipher(
@@ -1348,7 +1353,7 @@ final class ServerHello {
                     "TlsIv", null);
             IvParameterSpec writeIv =
                     new IvParameterSpec(writeIvSecret.getEncoded());
-            SSLCipher.SSLWriteCipher writeCipher;
+            SSLWriteCipher writeCipher;
             try {
                 writeCipher =
                     chc.negotiatedCipherSuite.bulkCipher.createWriteCipher(

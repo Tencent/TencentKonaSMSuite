@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2018, 2022, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2018, 2024, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -62,22 +62,22 @@ enum SSLCipher {
     B_SM4(CIPHER_SM4, BLOCK_CIPHER, 16, 16, 16, 0, true, false,
         new Map.Entry[] {
             new SimpleImmutableEntry<ReadCipherGenerator, ProtocolVersion[]>(
-                new TLCPCipher.TLCPBlockReadCipherGenerator(),
+                new T11BlockReadCipherGenerator(),
                 ProtocolVersion.PROTOCOLS_OF_TLCP)},
         new Map.Entry[] {
             new SimpleImmutableEntry<WriteCipherGenerator, ProtocolVersion[]>(
-                new TLCPCipher.TLCPBlockWriteCipherGenerator(),
+                new T11BlockWriteCipherGenerator(),
                 ProtocolVersion.PROTOCOLS_OF_TLCP)}),
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     B_SM4_GCM(CIPHER_SM4_GCM, AEAD_CIPHER, 16, 16, 12, 4, true, false,
         new Map.Entry[] {
             new SimpleImmutableEntry<ReadCipherGenerator, ProtocolVersion[]>(
-                new TLCPCipher.TLCPGcmReadCipherGenerator(),
+                new T12GcmReadCipherGenerator(),
                 ProtocolVersion.PROTOCOLS_OF_TLCP)},
         new Map.Entry[] {
             new SimpleImmutableEntry<WriteCipherGenerator, ProtocolVersion[]>(
-                new TLCPCipher.TLCPGcmWriteCipherGenerator(),
+                new T12GcmWriteCipherGenerator(),
                 ProtocolVersion.PROTOCOLS_OF_TLCP)}),
 
     @SuppressWarnings({"unchecked", "rawtypes"})
@@ -1900,10 +1900,20 @@ enum SSLCipher {
                 }
 
                 if (bb.remaining() <= tagSize) {
-                    throw new BadPaddingException(
-                        "Insufficient buffer remaining for AEAD cipher " +
-                        "fragment (" + bb.remaining() + "). Needs to be " +
-                        "more than tag size (" + tagSize + ")");
+                    // Check for unexpected plaintext alert.
+                    if (contentType == ContentType.ALERT.id
+                            && bb.remaining() == 2) {
+                        throw new GeneralSecurityException(String.format(
+                                "Unexpected plaintext alert received: " +
+                                "Level: %s; Alert: %s",
+                                Alert.Level.nameOf(bb.get(bb.position())),
+                                Alert.nameOf(bb.get(bb.position() + 1))));
+                    } else {
+                        throw new BadPaddingException(
+                                "Insufficient buffer remaining for AEAD cipher " +
+                                "fragment (" + bb.remaining() + "). Needs to be " +
+                                "more than tag size (" + tagSize + ")");
+                    }
                 }
 
                 byte[] sn = sequence;

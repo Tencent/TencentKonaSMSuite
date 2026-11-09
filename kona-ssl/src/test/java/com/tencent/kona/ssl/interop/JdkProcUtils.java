@@ -41,6 +41,10 @@ public class JdkProcUtils {
     public static final String PROP_PORT = "test.port";
 
     public static final String PROP_SEC_PROPS_FILE = "java.security.properties";
+    public static final String PROP_PROVIDER = "test.provider";
+    public static final String PROP_KEYSTORE_TYPE = "test.keystore.type";
+    public static final String PROP_TRUST_MANAGER_ALGO = "test.trust.manager.algo";
+    public static final String PROP_KEY_MANAGER_ALGO = "test.key.manager.algo";
     public static final String PROP_CTX_PROTOCOL = "test.context.protocol";
     public static final String PROP_PROTOCOLS = "test.protocols";
     public static final String PROP_CIPHER_SUITES = "test.cipher.suites";
@@ -53,6 +57,8 @@ public class JdkProcUtils {
     public static final String PROP_SIGNATURE_SCHEMES = "test.signature.schemes";
     public static final String PROP_MESSAGE = "test.message";
     public static final String PROP_READ_RESPONSE = "test.read.response";
+
+    public static final String PROP_DEFAULT_CRYPTO = "com.tencent.kona.defaultCrypto";
 
     /*
      * Converts a Cert instance to a string, which contains the field values of
@@ -139,7 +145,7 @@ public class JdkProcUtils {
 
         if (CryptoUtils.isJdk11()) {
             allOptions.addAll(Utilities.JDK11_OPTIONS);
-        } else if (CryptoUtils.isJdk17()) {
+        } else if (CryptoUtils.isJdk17() || CryptoUtils.isJdk21()) {
             allOptions.addAll(Utilities.JDK17_OPTIONS);
         }
 

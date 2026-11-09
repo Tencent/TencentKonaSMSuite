@@ -1,10 +1,30 @@
+/*
+ * Copyright (C) 2022, 2026, Tencent. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation. Tencent designates
+ * this particular file as subject to the "Classpath" exception as provided
+ * in the LICENSE file that accompanied this code.
+ *
+ * This code is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License version 2 for more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program; if not, write to the Free Software Foundation, Inc.,
+ * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
 package com.tencent.kona.pkix;
 
 import com.tencent.kona.crypto.CryptoInsts;
 import com.tencent.kona.crypto.spec.RFC5915EncodedKeySpec;
+import com.tencent.kona.crypto.spec.SM2ParameterSpec;
 import com.tencent.kona.sun.security.util.DerInputStream;
 import com.tencent.kona.sun.security.util.KnownOIDs;
-import com.tencent.kona.sun.security.util.NamedCurve;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -18,6 +38,7 @@ import java.security.cert.Certificate;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 import java.security.interfaces.ECPublicKey;
+import java.security.spec.ECParameterSpec;
 import java.security.spec.InvalidKeySpecException;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.X509EncodedKeySpec;
@@ -28,6 +49,11 @@ import java.util.Set;
  * The utilities for this provider.
  */
 public class PKIXUtils {
+
+    // TLCP encryption certificate authType. It selects the encryption
+    // certificate key usage rule in EndEntityChecker, so it is used only by
+    // the TLCP encryption certificate path validation.
+    public static final String SM2_ENC = "SM2_ENC";
 
     private static final String PRIVATE_KEY_BEGIN = "-----BEGIN PRIVATE KEY-----";
     private static final String PRIVATE_KEY_END = "-----END PRIVATE KEY-----";
@@ -135,8 +161,8 @@ public class PKIXUtils {
             return false;
         }
 
-        NamedCurve curve = (NamedCurve) ((ECPublicKey) cert.getPublicKey()).getParams();
-        return KnownOIDs.curveSM2.value().equals(curve.getObjectId())
+        ECParameterSpec ecParams = ((ECPublicKey) cert.getPublicKey()).getParams();
+        return SM2ParameterSpec.ORDER.equals(ecParams.getOrder())
                 && KnownOIDs.SM3withSM2.value().equals(cert.getSigAlgOID());
     }
 
@@ -164,5 +190,99 @@ public class PKIXUtils {
 
         boolean[] keyUsage = certificate.getKeyUsage();
         return keyUsage == null || keyUsage[2] || keyUsage[3] || keyUsage[4];
+    }
+
+    // KeyUsage bit indices (RFC 5280 4.2.1.3):
+    //   0 digitalSignature, 1 nonRepudiation, 2 keyEncipherment,
+    //   3 dataEncipherment, 4 keyAgreement.
+
+    // Role-exclusive sign-cert check for peer-certificate role validation.
+    // When exclusive is false, delegates to the legacy lenient check.
+    // When exclusive is true, the keyUsage extension MUST be present, assert
+    // digitalSignature, and NOT assert any encryption/agreement usage, so that
+    // an encryption certificate cannot be used in the signing (identity) slot.
+    public static boolean isSignCert(X509Certificate certificate, boolean exclusive) {
+        if (!exclusive) {
+            return isSignCert(certificate);
+        }
+        if (certificate == null) {
+            return false;
+        }
+        boolean[] ku = certificate.getKeyUsage();
+        return ku != null && ku.length >= 5
+                && ku[0] && !ku[2] && !ku[3] && !ku[4];
+    }
+
+    // Role-exclusive enc-cert check for peer-certificate role validation.
+    // When exclusive is false, delegates to the legacy lenient check.
+    // When exclusive is true, the keyUsage extension MUST be present, assert
+    // one of keyEncipherment/dataEncipherment/keyAgreement, and NOT assert any
+    // signature/non-repudiation usage.
+    public static boolean isEncCert(X509Certificate certificate, boolean exclusive) {
+        if (!exclusive) {
+            return isEncCert(certificate);
+        }
+        if (certificate == null) {
+            return false;
+        }
+        boolean[] ku = certificate.getKeyUsage();
+        return ku != null && ku.length >= 5
+                && (ku[2] || ku[3] || ku[4]) && !ku[0] && !ku[1];
+    }
+
+    // The result of the strict TLCP double-certificate pair validation;
+    // anything other than OK is the first failed rule.
+    public enum TlcpDualCertPairCheck {
+        OK, SIGN_KEY_USAGE, ENC_KEY_USAGE, SAME_KEY, DIFFERENT_IDENTITY
+    }
+
+    // Stable "same key" test: compare the encoded key material rather than
+    // relying on whether the provider overrides PublicKey.equals(). This is a
+    // public helper, so it fails closed on null certificates or missing
+    // encodings (cannot prove the keys differ -> treat as the same).
+    public static boolean hasSamePublicKey(X509Certificate a, X509Certificate b) {
+        if (a == null || b == null) {
+            return true;
+        }
+        byte[] ea = a.getPublicKey().getEncoded();
+        byte[] eb = b.getPublicKey().getEncoded();
+        return ea == null || eb == null || java.util.Arrays.equals(ea, eb);
+    }
+
+    // TLCP double-certificate same-identity test: requires the subject and the
+    // issuer to be identical. Intentionally does NOT reuse the renegotiation
+    // helper isIdentityEquivalent, whose "any overlapping SAN" semantics are
+    // too loose to be a pairing rule.
+    public static boolean isTlcpPairSameIdentity(
+            X509Certificate sign, X509Certificate enc) {
+        return sign.getSubjectX500Principal().equals(enc.getSubjectX500Principal())
+                && sign.getIssuerX500Principal().equals(enc.getIssuerX500Principal());
+    }
+
+    // The single source of truth for the strict TLCP sign/enc pairing rule.
+    // Only expresses the strict rule; the compat path does not call it.
+    public static TlcpDualCertPairCheck checkTlcpDualCertPair(
+            X509Certificate sign, X509Certificate enc) {
+        if (!isSignCert(sign, true)) {
+            return TlcpDualCertPairCheck.SIGN_KEY_USAGE;
+        }
+        if (!isEncCert(enc, true)) {
+            return TlcpDualCertPairCheck.ENC_KEY_USAGE;
+        }
+        if (hasSamePublicKey(sign, enc)) {
+            return TlcpDualCertPairCheck.SAME_KEY;
+        }
+        if (!isTlcpPairSameIdentity(sign, enc)) {
+            return TlcpDualCertPairCheck.DIFFERENT_IDENTITY;
+        }
+        return TlcpDualCertPairCheck.OK;
+    }
+
+    // Boolean wrapper over checkTlcpDualCertPair for the producer-side pair
+    // search. Strict-only by name, to avoid being misread as "valid in lenient
+    // mode too".
+    public static boolean isValidTlcpDualCertPairStrict(
+            X509Certificate sign, X509Certificate enc) {
+        return checkTlcpDualCertPair(sign, enc) == TlcpDualCertPairCheck.OK;
     }
 }

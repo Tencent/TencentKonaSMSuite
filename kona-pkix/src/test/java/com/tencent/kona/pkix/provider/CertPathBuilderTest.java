@@ -1,7 +1,25 @@
+/*
+ * Copyright (C) 2022, 2023, Tencent. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License version 2 only, as
+ * published by the Free Software Foundation.
+ *
+ * This code is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * version 2 for more details (a copy is included in the LICENSE file that
+ * accompanied this code).
+ *
+ * You should have received a copy of the GNU General Public License version
+ * 2 along with this work; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
 package com.tencent.kona.pkix.provider;
 
 import com.tencent.kona.pkix.KonaPKIXProvider;
-import com.tencent.kona.pkix.PKIXInsts;
 import com.tencent.kona.pkix.TestUtils;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
@@ -33,7 +51,7 @@ public class CertPathBuilderTest {
 
     @Test
     public void testGetCertPathBuilder() throws Exception {
-        CertPathBuilder cpb = PKIXInsts.getCertPathBuilder("PKIX");
+        CertPathBuilder cpb = CertPathBuilder.getInstance("PKIX", "KonaPKIX");
         Assertions.assertTrue(cpb.getProvider() instanceof KonaPKIXProvider);
     }
 
@@ -60,11 +78,11 @@ public class CertPathBuilderTest {
         Collection<X509Certificate> certs = new HashSet<>();
         certs.add(TestUtils.certAsFile(ee));
         certs.add(TestUtils.certAsFile(intCa));
-        CertStore certStore = PKIXInsts.getCertStore("Collection",
-                new CollectionCertStoreParameters(certs));
+        CertStore certStore = CertStore.getInstance("Collection",
+                new CollectionCertStoreParameters(certs), "KonaPKIX");
         params.addCertStore(certStore);
 
-        CertPathBuilder cpb = PKIXInsts.getCertPathBuilder("PKIX");
+        CertPathBuilder cpb = CertPathBuilder.getInstance("PKIX", "KonaPKIX");
         CertPathBuilderResult result = cpb.build(params);
         CertPath certPath = result.getCertPath();
 

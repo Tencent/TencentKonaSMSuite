@@ -1,10 +1,31 @@
+/*
+ * Copyright (C) 2022, 2025, Tencent. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License version 2 only, as
+ * published by the Free Software Foundation.
+ *
+ * This code is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * version 2 for more details (a copy is included in the LICENSE file that
+ * accompanied this code).
+ *
+ * You should have received a copy of the GNU General Public License version
+ * 2 along with this work; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
 package com.tencent.kona.crypto;
 
-import com.tencent.kona.crypto.provider.SM2PrivateKey;
-import com.tencent.kona.crypto.provider.SM2PublicKey;
+import com.amazon.corretto.crypto.provider.AmazonCorrettoCryptoProvider;
+import com.tencent.kona.crypto.spec.SM2PrivateKeySpec;
+import com.tencent.kona.crypto.spec.SM2PublicKeySpec;
 
-import java.security.KeyPair;
-import java.security.Security;
+import java.security.*;
+import java.security.interfaces.ECPrivateKey;
+import java.security.interfaces.ECPublicKey;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
@@ -20,51 +41,15 @@ import static com.tencent.kona.crypto.CryptoUtils.toBytes;
  */
 public class TestUtils {
 
-    public static final String PROVIDER = CryptoInsts.PROV_NAME;
+    public static final Provider PROVIDER = CryptoInsts.PROV;
 
     public static final byte[] EMPTY = new byte[0];
 
     public static void addProviders() {
-        Security.addProvider(new KonaCryptoProvider());
-    }
-
-    public static void checkNPE(Executable executable) {
-        checkThrowable(NullPointerException.class, executable);
-    }
-
-    public static void checkIAE(Executable executable) {
-        checkThrowable(IllegalArgumentException.class, executable);
-    }
-
-    public static void checkISE(Executable executable) {
-        checkThrowable(IllegalStateException.class, executable);
-    }
-
-    public static void checkAIOOBE(Executable executable) {
-        checkThrowable(ArrayIndexOutOfBoundsException.class, executable);
-    }
-
-    public static void checkThrowable(Class<? extends Throwable> throwableClass,
-                                      Executable executable,
-                                      boolean requiredExpectedException) {
-        try {
-            executable.execute();
-            if (requiredExpectedException) {
-                throw new AssertionError("Expected exception did not raise");
-            } else {
-                System.out.println("Expected exception did not raise, " +
-                        "though that's not a matter");
-            }
-        } catch(Throwable e) {
-            if (!throwableClass.isInstance(e)) {
-                throw new AssertionError("Unexpected exception: ", e);
-            }
-        }
-    }
-
-    public static void checkThrowable(Class<? extends Throwable> throwableClass,
-                                      Executable executable) {
-        checkThrowable(throwableClass, executable, true);
+        Security.addProvider(KonaCryptoProvider.instance());
+        Security.addProvider(KonaCryptoNativeProvider.instance());
+        Security.addProvider(KonaCryptoNativeOneShotProvider.instance());
+        Security.addProvider(new AmazonCorrettoCryptoProvider());
     }
 
     public static void repeatTaskParallelly(Callable<Void> task, int count)
@@ -131,10 +116,29 @@ public class TestUtils {
     }
 
     public static KeyPair keyPair(String publicKeyHex, String privateKeyHex) {
-        SM2PublicKey publicKeySpec = new SM2PublicKey(toBytes(publicKeyHex));
-        SM2PrivateKey privateKeySpec = new SM2PrivateKey(toBytes(privateKeyHex));
+        try {
+            KeyFactory keyFactory = KeyFactory.getInstance("SM2");
 
-        return new KeyPair(publicKeySpec, privateKeySpec);
+            PrivateKey privateKey = keyFactory.generatePrivate(
+                    new SM2PrivateKeySpec(toBytes(privateKeyHex)));
+            PublicKey publicKey = keyFactory.generatePublic(
+                    new SM2PublicKeySpec(toBytes(publicKeyHex)));
+            return new KeyPair(publicKey, privateKey);
+        } catch (Exception e) {
+            throw new RuntimeException("Create key pair failed", e);
+        }
+    }
+
+    public static ECPrivateKey privateKey(String hex) throws Exception {
+        KeyFactory keyFactory = KeyFactory.getInstance("SM2");
+        return (ECPrivateKey) keyFactory.generatePrivate(
+                new SM2PrivateKeySpec(toBytes(hex)));
+    }
+
+    public static ECPublicKey publicKey(String hex) throws Exception {
+        KeyFactory keyFactory = KeyFactory.getInstance("SM2");
+        return (ECPublicKey) keyFactory.generatePublic(
+                new SM2PublicKeySpec(toBytes(hex)));
     }
 
     @FunctionalInterface

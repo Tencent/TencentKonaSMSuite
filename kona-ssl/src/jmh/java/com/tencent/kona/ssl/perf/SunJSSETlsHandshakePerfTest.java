@@ -30,6 +30,7 @@ import com.tencent.kona.ssl.interop.FileCert;
 import com.tencent.kona.ssl.interop.HashAlgorithm;
 import com.tencent.kona.ssl.interop.KeyAlgorithm;
 import com.tencent.kona.ssl.interop.Protocol;
+import com.tencent.kona.ssl.interop.Provider;
 import com.tencent.kona.ssl.interop.SignatureAlgorithm;
 import com.tencent.kona.ssl.interop.Utilities;
 import org.openjdk.jmh.annotations.Benchmark;
@@ -55,7 +56,7 @@ import java.nio.ByteBuffer;
 import java.util.concurrent.TimeUnit;
 
 @Warmup(iterations = 5, time = 5)
-@Measurement(iterations = 5, time = 10)
+@Measurement(iterations = 5, time = 5)
 @BenchmarkMode(Mode.Throughput)
 @Fork(value = 2, jvmArgsAppend = {"-server", "-Xms2048M", "-Xmx2048M", "-XX:+UseG1GC"})
 @Threads(1)
@@ -74,6 +75,11 @@ public class SunJSSETlsHandshakePerfTest {
 
     private static final CertTuple CERT_TUPLE = new CertTuple(
             ECDSA_INTCA_CERT, ECDSA_EE_CERT);
+
+    static {
+        System.setProperty("com.tencent.kona.ssl.namedGroups", "secp256r1");
+        System.setProperty("com.tencent.kona.ssl.client.signatureSchemes", "ecdsa_secp256r1_sha256");
+    }
 
     private SSLContext serverContext;
     private SSLContext clientContext;
@@ -97,10 +103,10 @@ public class SunJSSETlsHandshakePerfTest {
 
     @Setup(Level.Trial)
     public void init() throws Exception {
-        serverContext = Utilities.createSSLContext(
-                "JDK", ContextProtocol.TLS.name, CERT_TUPLE);
-        clientContext = Utilities.createSSLContext(
-                "JDK", ContextProtocol.TLS.name, CERT_TUPLE);
+        serverContext = Utilities.createSSLContext(Provider.JDK,
+                ContextProtocol.TLS, CERT_TUPLE);
+        clientContext = Utilities.createSSLContext(Provider.JDK,
+                ContextProtocol.TLS, CERT_TUPLE);
     }
 
     /**

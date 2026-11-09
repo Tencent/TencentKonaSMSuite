@@ -1,3 +1,22 @@
+/*
+ * Copyright (C) 2023, 2024, Tencent. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License version 2 only, as
+ * published by the Free Software Foundation.
+ *
+ * This code is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * version 2 for more details (a copy is included in the LICENSE file that
+ * accompanied this code).
+ *
+ * You should have received a copy of the GNU General Public License version
+ * 2 along with this work; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
 package com.tencent.kona.demo;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -9,7 +28,13 @@ public class AppConfig {
     @Value("${server.port}")
     private int port;
 
-    @Value("${server.ssl.trust-store-provider}")
+    @Value("${server.ssl.enabled}")
+    private boolean sslEnabled;
+
+    @Value("${server.ssl.provider:#{null}}")
+    private String provider;
+
+    @Value("${server.ssl.trust-store-provider:#{null}}")
     private String trustStoreProvider;
 
     @Value("${server.ssl.trust-store-type}")
@@ -21,7 +46,7 @@ public class AppConfig {
     @Value("${server.ssl.trust-store-password}")
     private String trustStorePassword;
 
-    @Value("${server.ssl.key-store-provider}")
+    @Value("${server.ssl.key-store-provider:#{null}}")
     private String keyStoreProvider;
 
     @Value("${server.ssl.key-store-type}")
@@ -36,6 +61,9 @@ public class AppConfig {
     @Value("${server.ssl.protocol}")
     private String contextProtocol;
 
+    @Value("${server.ssl.client-auth-enabled}")
+    private boolean clientAuthEnabled;
+
     @Value("${server.http2.enabled}")
     private boolean http2Enabled;
 
@@ -45,6 +73,22 @@ public class AppConfig {
 
     public void setPort(String port) {
         this.port = Integer.parseInt(port);
+    }
+
+    public boolean isSslEnabled() {
+        return sslEnabled;
+    }
+
+    public void setSslEnabled(String sslEnabled) {
+        this.sslEnabled = Boolean.parseBoolean(sslEnabled);
+    }
+
+    public String getProvider() {
+        return provider;
+    }
+
+    public void setProvider(String provider) {
+        this.provider = provider;
     }
 
     public String getTrustStoreProvider() {
@@ -117,6 +161,14 @@ public class AppConfig {
 
     public void setContextProtocol(String contextProtocol) {
         this.contextProtocol = contextProtocol;
+    }
+
+    public boolean isClientAuthEnabled() {
+        return clientAuthEnabled;
+    }
+
+    public void setClientAuthEnabled(boolean clientAuthEnabled) {
+        this.clientAuthEnabled = clientAuthEnabled;
     }
 
     public boolean isHttp2Enabled() {

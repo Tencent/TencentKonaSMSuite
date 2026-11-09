@@ -1,27 +1,54 @@
+/*
+ * Copyright (c) 2022, 2023, Oracle and/or its affiliates. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License version 2 only, as
+ * published by the Free Software Foundation.  Oracle designates this
+ * particular file as subject to the "Classpath" exception as provided
+ * by Oracle in the LICENSE file that accompanied this code.
+ *
+ * This code is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * version 2 for more details (a copy is included in the LICENSE file that
+ * accompanied this code).
+ *
+ * You should have received a copy of the GNU General Public License version
+ * 2 along with this work; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ *
+ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
+ * or visit www.oracle.com if you need additional information or have any
+ * questions.
+ */
+
 package com.tencent.kona.sun.security.ssl;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.security.CryptoPrimitive;
+import java.security.GeneralSecurityException;
 import java.security.InvalidAlgorithmParameterException;
 import java.security.InvalidKeyException;
-import java.security.Key;
+import java.security.KeyFactory;
 import java.security.NoSuchAlgorithmException;
-import java.security.PrivateKey;
-import java.security.PublicKey;
 import java.security.Signature;
 import java.security.SignatureException;
 import java.security.interfaces.ECPublicKey;
 import java.security.spec.ECParameterSpec;
 import java.security.spec.ECPoint;
 import java.text.MessageFormat;
+import java.util.EnumSet;
 import java.util.Locale;
-import java.util.Map;
 
 import com.tencent.kona.crypto.CryptoInsts;
-import com.tencent.kona.crypto.provider.SM2PublicKey;
+import com.tencent.kona.crypto.spec.SM2PublicKeySpec;
 import com.tencent.kona.crypto.spec.SM2SignatureParameterSpec;
-import com.tencent.kona.crypto.util.Constants;
 import com.tencent.kona.crypto.CryptoUtils;
+import com.tencent.kona.sun.security.ssl.TLCPAuthentication.TLCPCredentials;
+import com.tencent.kona.sun.security.ssl.TLCPAuthentication.TLCPPossession;
+import com.tencent.kona.sun.security.ssl.SSLHandshake.HandshakeMessage;
 import com.tencent.kona.sun.security.util.HexDumpEncoder;
 
 /**
@@ -35,7 +62,7 @@ public class SM2EServerKeyExchange {
             = new SM2EServerKeyExchangeProducer();
 
     private static final class SM2EServerKeyExchangeMessage
-            extends SSLHandshake.HandshakeMessage {
+            extends HandshakeMessage {
 
         private static final byte CURVE_NAMED_CURVE = (byte)0x03;
 
@@ -47,11 +74,6 @@ public class SM2EServerKeyExchange {
 
         // signature bytes, or null if anonymous
         private final byte[] paramsSignature;
-
-        private final boolean useExplicitSigAlgorithm;
-
-        // the signature algorithm used by this ServerKeyExchange message
-        private final SignatureScheme signatureScheme;
 
         // the parsed credential object
         private SSLCredentials sslCredentials;
@@ -65,15 +87,15 @@ public class SM2EServerKeyExchange {
                     (ServerHandshakeContext)handshakeContext;
 
             SM2EKeyExchange.SM2EPossession sm2ePossession = null;
-            TLCPAuthentication.TLCPPossession tlcpPossession = null;
+            TLCPPossession tlcpPossession = null;
             for (SSLPossession possession : shc.handshakePossessions) {
                 if (possession instanceof SM2EKeyExchange.SM2EPossession) {
                     sm2ePossession = (SM2EKeyExchange.SM2EPossession) possession;
                     if (tlcpPossession != null) {
                         break;
                     }
-                } else if (possession instanceof TLCPAuthentication.TLCPPossession) {
-                    tlcpPossession = (TLCPAuthentication.TLCPPossession) possession;
+                } else if (possession instanceof TLCPPossession) {
+                    tlcpPossession = (TLCPPossession) possession;
                     if (sm2ePossession != null) {
                         break;
                     }
@@ -105,47 +127,20 @@ public class SM2EServerKeyExchange {
 
             publicPoint = CryptoUtils.pubKey(sm2ePossession.ephemeralPublicKey.getW());
 
-            useExplicitSigAlgorithm =
-                    shc.negotiatedProtocol.useTLS12PlusSpec();
             Signature signer;
-            if (useExplicitSigAlgorithm) {
-                Map.Entry<SignatureScheme, Signature> schemeAndSigner =
-                        SignatureScheme.getSignerOfPreferableAlgorithm(
-                            shc.sslConfig,
-                            shc.algorithmConstraints,
-                            shc.peerRequestedSignatureSchemes,
-                            sm2ePossession.popEncPrivateKey,
-                            tlcpPossession.popSignPublicKey,
-                            sm2ePossession.popEncPublicKey.getParams(),
-                            shc.negotiatedProtocol);
-                if (schemeAndSigner == null) {
-                    // Unlikely, the credentials generator should have
-                    // selected the preferable signature algorithm properly.
-                    throw shc.conContext.fatal(Alert.INTERNAL_ERROR,
-                            "No supported signature algorithm for " +
-                            sm2ePossession.popEncPrivateKey.getAlgorithm() +
-                            "  key");
-                } else {
-                    signatureScheme = schemeAndSigner.getKey();
-                    signer = schemeAndSigner.getValue();
-                }
-            } else {
-                signatureScheme = null;
-                try {
-                    signer = CryptoInsts.getSignature(
-                            SignatureScheme.SM2SIG_SM3.algorithm);
+            try {
+                signer = CryptoInsts.getSignature(
+                        SignatureScheme.SM2SIG_SM3.algorithm);
 
-                    signer.setParameter(new SM2SignatureParameterSpec(
-                            Constants.defaultId(),
-                            (ECPublicKey) tlcpPossession.popSignPublicKey));
+                signer.setParameter(new SM2SignatureParameterSpec(
+                        (ECPublicKey) tlcpPossession.popSignPublicKey));
 
-                    signer.initSign(tlcpPossession.popSignPrivateKey);
-                } catch (NoSuchAlgorithmException | InvalidKeyException |
-                        InvalidAlgorithmParameterException e) {
-                    throw shc.conContext.fatal(Alert.INTERNAL_ERROR,
-                        "Unsupported signature algorithm: " +
-                        sm2ePossession.popEncPrivateKey.getAlgorithm(), e);
-                }
+                signer.initSign(tlcpPossession.popSignPrivateKey);
+            } catch (NoSuchAlgorithmException | InvalidKeyException |
+                    InvalidAlgorithmParameterException e) {
+                throw shc.conContext.fatal(Alert.INTERNAL_ERROR,
+                    "Unsupported signature algorithm: " +
+                    sm2ePossession.popEncPrivateKey.getAlgorithm(), e);
             }
 
             byte[] signature;
@@ -197,16 +192,37 @@ public class SM2EServerKeyExchange {
                     "Insufficient Point data: " + namedGroup);
             }
 
-            TLCPAuthentication.TLCPCredentials tlcpCredentials = null;
+            try {
+                KeyFactory keyFactory = KeyFactory.getInstance("SM2");
+                ECPublicKey ecPublicKey = (ECPublicKey) keyFactory.generatePublic(
+                        new SM2PublicKeySpec(publicPoint));
+                sslCredentials = new SM2EKeyExchange.SM2ECredentials(
+                        ecPublicKey, namedGroup);
+                if (handshakeContext.algorithmConstraints != null &&
+                        sslCredentials instanceof NamedGroupCredentials) {
+                    NamedGroupCredentials namedGroupCredentials
+                            = (NamedGroupCredentials) sslCredentials;
+                    if (!handshakeContext.algorithmConstraints.permits(
+                            EnumSet.of(CryptoPrimitive.KEY_AGREEMENT),
+                            namedGroupCredentials.getPublicKey())) {
+                        chc.conContext.fatal(Alert.INSUFFICIENT_SECURITY,
+                            "ServerKeyExchange for " + namedGroup +
+                            " does not comply with algorithm constraints");
+                    }
+                }
+            } catch (GeneralSecurityException ex) {
+                throw chc.conContext.fatal(Alert.UNEXPECTED_MESSAGE,
+                        "Cannot decode named group: " +
+                        NamedGroup.nameOf(namedGroupId));
+            }
+
+            TLCPCredentials tlcpCredentials = null;
             for (SSLCredentials cd : chc.handshakeCredentials) {
-                if (cd instanceof TLCPAuthentication.TLCPCredentials) {
-                    tlcpCredentials = (TLCPAuthentication.TLCPCredentials)cd;
+                if (cd instanceof TLCPCredentials) {
+                    tlcpCredentials = (TLCPCredentials)cd;
                     break;
                 }
             }
-
-            sslCredentials = new SM2EKeyExchange.SM2ECredentials(
-                    new SM2PublicKey(publicPoint), namedGroup);
 
             if (tlcpCredentials == null) {
                 // anonymous, no authentication, no signature
@@ -214,63 +230,27 @@ public class SM2EServerKeyExchange {
                     throw chc.conContext.fatal(Alert.HANDSHAKE_FAILURE,
                         "Invalid DH ServerKeyExchange: unknown extra data");
                 }
-                this.signatureScheme = null;
                 this.paramsSignature = null;
-                this.useExplicitSigAlgorithm = false;
 
                 return;
-            }
-
-            this.useExplicitSigAlgorithm =
-                    chc.negotiatedProtocol.useTLS12PlusSpec();
-            if (useExplicitSigAlgorithm) {
-                int ssid = Record.getInt16(m);
-                signatureScheme = SignatureScheme.valueOf(ssid);
-                if (signatureScheme == null) {
-                    throw chc.conContext.fatal(Alert.HANDSHAKE_FAILURE,
-                        "Invalid signature algorithm (" + ssid +
-                        ") used in SM2 ServerKeyExchange handshake message");
-                }
-
-                if (!chc.localSupportedSignAlgs.contains(signatureScheme)) {
-                    throw chc.conContext.fatal(Alert.HANDSHAKE_FAILURE,
-                        "Unsupported signature algorithm (" +
-                        signatureScheme.name +
-                        ") used in SM2 ServerKeyExchange handshake message");
-                }
-            } else {
-                signatureScheme = null;
             }
 
             // read and verify the signature
             paramsSignature = Record.getBytes16(m);
             Signature signer;
-            if (useExplicitSigAlgorithm) {
-                try {
-                    signer = signatureScheme.getVerifier(
-                            tlcpCredentials.popSignPublicKey);
-                } catch (NoSuchAlgorithmException | InvalidKeyException |
-                        InvalidAlgorithmParameterException nsae) {
-                    throw chc.conContext.fatal(Alert.INTERNAL_ERROR,
-                        "Unsupported signature algorithm: " +
-                        signatureScheme.name, nsae);
-                }
-            } else {
-                try {
-                    signer = CryptoInsts.getSignature(
-                            SignatureScheme.SM2SIG_SM3.algorithm);
+            try {
+                signer = CryptoInsts.getSignature(
+                        SignatureScheme.SM2SIG_SM3.algorithm);
 
-                    signer.setParameter(new SM2SignatureParameterSpec(
-                            Constants.defaultId(),
-                            (ECPublicKey) tlcpCredentials.popSignPublicKey));
+                signer.setParameter(new SM2SignatureParameterSpec(
+                        (ECPublicKey) tlcpCredentials.popSignPublicKey));
 
-                    signer.initVerify(tlcpCredentials.popSignPublicKey);
-                } catch (NoSuchAlgorithmException | InvalidKeyException
-                        | InvalidAlgorithmParameterException e) {
-                    throw chc.conContext.fatal(Alert.INTERNAL_ERROR,
-                        "Unsupported signature algorithm: " +
-                        tlcpCredentials.popSignPublicKey.getAlgorithm(), e);
-                }
+                signer.initVerify(tlcpCredentials.popSignPublicKey);
+            } catch (NoSuchAlgorithmException | InvalidKeyException
+                    | InvalidAlgorithmParameterException e) {
+                throw chc.conContext.fatal(Alert.INTERNAL_ERROR,
+                    "Unsupported signature algorithm: " +
+                    tlcpCredentials.popSignPublicKey.getAlgorithm(), e);
             }
 
             try {
@@ -300,9 +280,6 @@ public class SM2EServerKeyExchange {
             int sigLen = 0;
             if (paramsSignature != null) {
                 sigLen = 2 + paramsSignature.length;
-                if (useExplicitSigAlgorithm) {
-                    sigLen += SignatureScheme.sizeInRecord();
-                }
             }
 
             return 4 + publicPoint.length + sigLen;
@@ -314,45 +291,13 @@ public class SM2EServerKeyExchange {
             hos.putInt16(namedGroup.id);
             hos.putBytes8(publicPoint);
             if (paramsSignature != null) {
-                if (useExplicitSigAlgorithm) {
-                    hos.putInt16(signatureScheme.id);
-                }
-
                 hos.putBytes16(paramsSignature);
             }
         }
 
         @Override
         public String toString() {
-            if (useExplicitSigAlgorithm) {
-                MessageFormat messageFormat = new MessageFormat(
-                    "\"SM2 ServerKeyExchange\": '{'\n" +
-                    "  \"parameters\": '{'\n" +
-                    "    \"named group\": \"{0}\"\n" +
-                    "    \"ecdh public\": '{'\n" +
-                    "{1}\n" +
-                    "    '}',\n" +
-                    "  '}',\n" +
-                    "  \"digital signature\":  '{'\n" +
-                    "    \"signature algorithm\": \"{2}\"\n" +
-                    "    \"signature\": '{'\n" +
-                    "{3}\n" +
-                    "    '}',\n" +
-                    "  '}'\n" +
-                    "'}'",
-                    Locale.ENGLISH);
-
-                HexDumpEncoder hexEncoder = new HexDumpEncoder();
-                Object[] messageFields = {
-                    namedGroup.name,
-                    Utilities.indent(
-                            hexEncoder.encodeBuffer(publicPoint), "      "),
-                    signatureScheme.name,
-                    Utilities.indent(
-                            hexEncoder.encodeBuffer(paramsSignature), "      ")
-                };
-                return messageFormat.format(messageFields);
-            } else if (paramsSignature != null) {
+            if (paramsSignature != null) {
                 MessageFormat messageFormat = new MessageFormat(
                     "\"SM2 ServerKeyExchange\": '{'\n" +
                     "  \"parameters\":  '{'\n" +
@@ -400,35 +345,6 @@ public class SM2EServerKeyExchange {
             }
         }
 
-        private static Signature getSignature(String keyAlgorithm,
-                Key key) throws NoSuchAlgorithmException, InvalidKeyException {
-            Signature signer;
-            switch (keyAlgorithm) {
-                case "EC":
-                    signer = CryptoInsts.getSignature(JsseJce.SIGNATURE_ECDSA);
-                    break;
-                case "EdDSA":
-                    signer = CryptoInsts.getSignature(JsseJce.SIGNATURE_EDDSA);
-                    break;
-                case "RSA":
-                    signer = RSASignature.getInstance();
-                    break;
-                default:
-                    throw new NoSuchAlgorithmException(
-                        "neither an RSA or a EC key : " + keyAlgorithm);
-            }
-
-            if (signer != null) {
-                if (key instanceof PublicKey) {
-                    signer.initVerify((PublicKey)(key));
-                } else {
-                    signer.initSign((PrivateKey)key);
-                }
-            }
-
-            return signer;
-        }
-
         private static void updateSignature(Signature sig,
                 byte[] clntNonce, byte[] svrNonce, int namedGroupId,
                 byte[] publicPoint) throws SignatureException {
@@ -453,7 +369,7 @@ public class SM2EServerKeyExchange {
 
         @Override
         public byte[] produce(ConnectionContext context,
-                SSLHandshake.HandshakeMessage message) throws IOException {
+                HandshakeMessage message) throws IOException {
             // The producing happens in server side only.
             ServerHandshakeContext shc = (ServerHandshakeContext)context;
             SM2EServerKeyExchangeMessage skem =

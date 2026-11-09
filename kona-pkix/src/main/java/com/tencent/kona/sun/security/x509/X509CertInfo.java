@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1997, 2022, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1997, 2023, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -188,15 +188,22 @@ public class X509CertInfo {
      * certificates are not both X.509 certs, otherwise it
      * compares them as binary data.
      *
-     * @param other the object being compared with this one
+     * @param obj the object being compared with this one
      * @return true iff the certificates are equivalent
      */
-    public boolean equals(Object other) {
-        if (other instanceof X509CertInfo) {
-            return equals((X509CertInfo) other);
-        } else {
+    @Override
+    public boolean equals(Object obj) {
+        if (this == obj) {
+            return true;
+        }
+
+        if (!(obj instanceof X509CertInfo)) {
             return false;
         }
+
+        return rawCertInfo != null
+                && ((X509CertInfo) obj).rawCertInfo != null
+                && Arrays.equals(rawCertInfo, ((X509CertInfo) obj).rawCertInfo);
     }
 
     /**
@@ -222,17 +229,9 @@ public class X509CertInfo {
         return true;
     }
 
-    /**
-     * Calculates a hash code value for the object.  Objects
-     * which are equal will also have the same hashcode.
-     */
+    @Override
     public int hashCode() {
-        int retval = 0;
-
-        for (int i = 1; i < rawCertInfo.length; i++) {
-            retval += rawCertInfo[i] * i;
-        }
-        return retval;
+        return Arrays.hashCode(rawCertInfo);
     }
 
     /**
@@ -247,13 +246,13 @@ public class X509CertInfo {
         StringBuilder sb = new StringBuilder();
 
         sb.append("[\n")
-                .append("  ").append(version).append('\n')
-                .append("  Subject: ").append(subject).append('\n')
-                .append("  Signature Algorithm: ").append(algId).append('\n')
-                .append("  Key:  ").append(pubKey).append('\n')
-                .append("  ").append(interval).append('\n')
-                .append("  Issuer: ").append(issuer).append('\n')
-                .append("  ").append(serialNum).append('\n');
+          .append("  ").append(version).append('\n')
+          .append("  Subject: ").append(subject).append('\n')
+          .append("  Signature Algorithm: ").append(algId).append('\n')
+          .append("  Key:  ").append(pubKey).append('\n')
+          .append("  ").append(interval).append('\n')
+          .append("  Issuer: ").append(issuer).append('\n')
+          .append("  ").append(serialNum).append('\n');
 
         // optional v2, v3 extras
         if (issuerUniqueId != null) {
@@ -436,7 +435,7 @@ public class X509CertInfo {
      * Verify if X.509 V3 Certificate is compliant with RFC 5280.
      */
     private void verifyCert(X500Name subject,
-                            CertificateExtensions extensions)
+            CertificateExtensions extensions)
             throws CertificateParsingException, IOException {
 
         // if SubjectName is empty, check for SubjectAlternativeNameExtension
@@ -628,7 +627,8 @@ public class X509CertInfo {
      * @param val the Object class value for the IssuerUniqueId
      * @exception CertificateException
      */
-    public void setIssuerUniqueId(UniqueIdentity val) throws CertificateException {
+    public void setIssuerUniqueId(UniqueIdentity val)
+            throws CertificateException {
         // set rawCertInfo to null, so that we are forced to re-encode
         rawCertInfo = null;
         if (version.compare(CertificateVersion.V2) < 0) {
@@ -643,7 +643,8 @@ public class X509CertInfo {
      * @param val the Object class value for the SubjectUniqueId
      * @exception CertificateException
      */
-    public void setSubjectUniqueId(UniqueIdentity val) throws CertificateException {
+    public void setSubjectUniqueId(UniqueIdentity val)
+            throws CertificateException {
         // set rawCertInfo to null, so that we are forced to re-encode
         rawCertInfo = null;
         if (version.compare(CertificateVersion.V2) < 0) {
@@ -658,7 +659,8 @@ public class X509CertInfo {
      * @param val the Object class value for the Extensions
      * @exception CertificateException
      */
-    public void setExtensions(CertificateExtensions val) throws CertificateException {
+    public void setExtensions(CertificateExtensions val)
+            throws CertificateException {
         // set rawCertInfo to null, so that we are forced to re-encode
         rawCertInfo = null;
         if (version.compare(CertificateVersion.V3) < 0) {

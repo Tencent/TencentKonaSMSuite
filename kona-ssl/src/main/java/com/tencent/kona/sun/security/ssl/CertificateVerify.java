@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2015, 2022, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2015, 2025, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -40,6 +40,8 @@ import com.tencent.kona.crypto.spec.SM2SignatureParameterSpec;
 import com.tencent.kona.crypto.util.Constants;
 import com.tencent.kona.pkix.PKIXUtils;
 import com.tencent.kona.sun.security.ssl.SSLHandshake.HandshakeMessage;
+import com.tencent.kona.sun.security.ssl.X509Authentication.X509Credentials;
+import com.tencent.kona.sun.security.ssl.X509Authentication.X509Possession;
 import com.tencent.kona.sun.security.util.HexDumpEncoder;
 
 /**
@@ -74,7 +76,7 @@ final class CertificateVerify {
         private final byte[] signature;
 
         S30CertificateVerifyMessage(HandshakeContext context,
-                X509Authentication.X509Possession x509Possession) throws IOException {
+                X509Possession x509Possession) throws IOException {
             super(context);
 
             // This happens in client side only.
@@ -124,10 +126,10 @@ final class CertificateVerify {
 
             // read and verify the signature
             this.signature = Record.getBytes16(m);
-            X509Authentication.X509Credentials x509Credentials = null;
+            X509Credentials x509Credentials = null;
             for (SSLCredentials cd : shc.handshakeCredentials) {
-                if (cd instanceof X509Authentication.X509Credentials) {
-                    x509Credentials = (X509Authentication.X509Credentials)cd;
+                if (cd instanceof X509Credentials) {
+                    x509Credentials = (X509Credentials)cd;
                     break;
                 }
             }
@@ -241,10 +243,10 @@ final class CertificateVerify {
             // The producing happens in client side only.
             ClientHandshakeContext chc = (ClientHandshakeContext)context;
 
-            X509Authentication.X509Possession x509Possession = null;
+            X509Possession x509Possession = null;
             for (SSLPossession possession : chc.handshakePossessions) {
-                if (possession instanceof X509Authentication.X509Possession) {
-                    x509Possession = (X509Authentication.X509Possession)possession;
+                if (possession instanceof X509Possession) {
+                    x509Possession = (X509Possession)possession;
                     break;
                 }
             }
@@ -328,7 +330,7 @@ final class CertificateVerify {
         private final byte[] signature;
 
         T10CertificateVerifyMessage(HandshakeContext context,
-                X509Authentication.X509Possession x509Possession) throws IOException {
+                X509Possession x509Possession) throws IOException {
             super(context);
 
             // This happens in client side only.
@@ -377,10 +379,10 @@ final class CertificateVerify {
 
             // read and verify the signature
             this.signature = Record.getBytes16(m);
-            X509Authentication.X509Credentials x509Credentials = null;
+            X509Credentials x509Credentials = null;
             for (SSLCredentials cd : shc.handshakeCredentials) {
-                if (cd instanceof X509Authentication.X509Credentials) {
-                    x509Credentials = (X509Authentication.X509Credentials)cd;
+                if (cd instanceof X509Credentials) {
+                    x509Credentials = (X509Credentials)cd;
                     break;
                 }
             }
@@ -495,10 +497,10 @@ final class CertificateVerify {
                 HandshakeMessage message) throws IOException {
             // The producing happens in client side only.
             ClientHandshakeContext chc = (ClientHandshakeContext)context;
-            X509Authentication.X509Possession x509Possession = null;
+            X509Possession x509Possession = null;
             for (SSLPossession possession : chc.handshakePossessions) {
-                if (possession instanceof X509Authentication.X509Possession) {
-                    x509Possession = (X509Authentication.X509Possession)possession;
+                if (possession instanceof X509Possession) {
+                    x509Possession = (X509Possession)possession;
                     break;
                 }
             }
@@ -585,7 +587,7 @@ final class CertificateVerify {
         private final byte[] signature;
 
         T12CertificateVerifyMessage(HandshakeContext context,
-                X509Authentication.X509Possession x509Possession) throws IOException {
+                X509Possession x509Possession) throws IOException {
             super(context);
 
             // This happens in client side only.
@@ -655,10 +657,10 @@ final class CertificateVerify {
             }
 
             // read and verify the signature
-            X509Authentication.X509Credentials x509Credentials = null;
+            X509Credentials x509Credentials = null;
             for (SSLCredentials cd : shc.handshakeCredentials) {
-                if (cd instanceof X509Authentication.X509Credentials) {
-                    x509Credentials = (X509Authentication.X509Credentials)cd;
+                if (cd instanceof X509Credentials) {
+                    x509Credentials = (X509Credentials)cd;
                     break;
                 }
             }
@@ -672,16 +674,8 @@ final class CertificateVerify {
             // opaque signature<0..2^16-1>;
             this.signature = Record.getBytes16(m);
             try {
-                // Set ID and public key for SM3withSM2.
-                SM2SignatureParameterSpec smSignParamSpec = null;
-                if (PKIXUtils.isSM3withSM2(signatureScheme.name)) {
-                    smSignParamSpec = new SM2SignatureParameterSpec(
-                            Constants.defaultId(),
-                            (ECPublicKey) x509Credentials.popPublicKey);
-                }
-
                 Signature signer = signatureScheme.getVerifier(
-                        x509Credentials.popPublicKey, smSignParamSpec);
+                        x509Credentials.popPublicKey);
                 signer.update(shc.handshakeHash.archived());
                 if (!signer.verify(signature)) {
                     throw shc.conContext.fatal(Alert.HANDSHAKE_FAILURE,
@@ -754,10 +748,10 @@ final class CertificateVerify {
             // The producing happens in client side only.
             ClientHandshakeContext chc = (ClientHandshakeContext)context;
 
-            X509Authentication.X509Possession x509Possession = null;
+            X509Possession x509Possession = null;
             for (SSLPossession possession : chc.handshakePossessions) {
-                if (possession instanceof X509Authentication.X509Possession) {
-                    x509Possession = (X509Authentication.X509Possession)possession;
+                if (possession instanceof X509Possession) {
+                    x509Possession = (X509Possession)possession;
                     break;
                 }
             }
@@ -907,7 +901,7 @@ final class CertificateVerify {
         private final byte[] signature;
 
         T13CertificateVerifyMessage(HandshakeContext context,
-                X509Authentication.X509Possession x509Possession) throws IOException {
+                X509Possession x509Possession) throws IOException {
             super(context);
 
             Map.Entry<SignatureScheme, Signature> schemeAndSigner =
@@ -986,10 +980,10 @@ final class CertificateVerify {
             }
 
             // read and verify the signature
-            X509Authentication.X509Credentials x509Credentials = null;
+            X509Credentials x509Credentials = null;
             for (SSLCredentials cd : context.handshakeCredentials) {
-                if (cd instanceof X509Authentication.X509Credentials) {
-                    x509Credentials = (X509Authentication.X509Credentials)cd;
+                if (cd instanceof X509Credentials) {
+                    x509Credentials = (X509Credentials)cd;
                     break;
                 }
             }
@@ -1018,18 +1012,8 @@ final class CertificateVerify {
             }
 
             try {
-                // Set ID and public key for SM3withSM2.
-                SM2SignatureParameterSpec smSignParamSpec = null;
-                X509Certificate popCert = x509Credentials.popCerts[0];
-                if (PKIXUtils.isSM3withSM2(popCert.getSigAlgName())) {
-                    smSignParamSpec = new SM2SignatureParameterSpec(
-                            Utilities.TLS13_SM_ID,
-                            (ECPublicKey) x509Credentials.popPublicKey);
-                }
-
                 Signature signer = signatureScheme.getVerifier(
-                        x509Credentials.popPublicKey, smSignParamSpec);
-
+                        x509Credentials.popPublicKey, true);
 
                 signer.update(contentCovered);
                 if (!signer.verify(signature)) {
@@ -1103,10 +1087,10 @@ final class CertificateVerify {
             // The producing happens in handshake context only.
             HandshakeContext hc = (HandshakeContext)context;
 
-            X509Authentication.X509Possession x509Possession = null;
+            X509Possession x509Possession = null;
             for (SSLPossession possession : hc.handshakePossessions) {
-                if (possession instanceof X509Authentication.X509Possession) {
-                    x509Possession = (X509Authentication.X509Possession)possession;
+                if (possession instanceof X509Possession) {
+                    x509Possession = (X509Possession)possession;
                     break;
                 }
             }
@@ -1131,7 +1115,7 @@ final class CertificateVerify {
         }
 
         private byte[] onProduceCertificateVerify(ServerHandshakeContext shc,
-                X509Authentication.X509Possession x509Possession) throws IOException {
+                X509Possession x509Possession) throws IOException {
             T13CertificateVerifyMessage cvm =
                     new T13CertificateVerifyMessage(shc, x509Possession);
             if (SSLLogger.isOn && SSLLogger.isOn("ssl,handshake")) {
@@ -1148,7 +1132,7 @@ final class CertificateVerify {
         }
 
         private byte[] onProduceCertificateVerify(ClientHandshakeContext chc,
-                X509Authentication.X509Possession x509Possession) throws IOException {
+                X509Possession x509Possession) throws IOException {
             T13CertificateVerifyMessage cvm =
                     new T13CertificateVerifyMessage(chc, x509Possession);
             if (SSLLogger.isOn && SSLLogger.isOn("ssl,handshake")) {
@@ -1183,6 +1167,14 @@ final class CertificateVerify {
 
             // Clean up this consumer
             hc.handshakeConsumers.remove(SSLHandshake.CERTIFICATE_VERIFY.id);
+
+            // Ensure that the Certificate Verify message has not been sent w/o
+            // a Certificate message preceding
+            if (hc.handshakeConsumers.containsKey(
+                    SSLHandshake.CERTIFICATE.id)) {
+                throw hc.conContext.fatal(Alert.UNEXPECTED_MESSAGE,
+                        "Unexpected Certificate Verify handshake message");
+            }
 
             T13CertificateVerifyMessage cvm =
                     new T13CertificateVerifyMessage(hc, message);

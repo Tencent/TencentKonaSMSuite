@@ -1,8 +1,25 @@
+/*
+ * Copyright (C) 2022, 2024, Tencent. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License version 2 only, as
+ * published by the Free Software Foundation.
+ *
+ * This code is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * version 2 for more details (a copy is included in the LICENSE file that
+ * accompanied this code).
+ *
+ * You should have received a copy of the GNU General Public License version
+ * 2 along with this work; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
 package com.tencent.kona.ssl.demo;
 
 import com.tencent.kona.crypto.CryptoInsts;
-import com.tencent.kona.pkix.PKIXInsts;
-import com.tencent.kona.ssl.SSLInsts;
 import com.tencent.kona.ssl.TestUtils;
 import com.tencent.kona.sun.security.x509.SMCertificate;
 import org.eclipse.jetty.client.HttpClient;
@@ -289,23 +306,23 @@ public class TLCPWithJettyDemo {
 
     private static SSLContext createContext() throws Exception {
         KeyStore trustStore = createTrustStore(CA, null);
-        TrustManagerFactory tmf = SSLInsts.getTrustManagerFactory("PKIX");
+        TrustManagerFactory tmf = TrustManagerFactory.getInstance("PKIX", "KonaSSL");
         tmf.init(trustStore);
 
         KeyStore keyStore = createKeyStore(
                 SIGN_EE, SIGN_EE_ID, SIGN_EE_KEY,
                 ENC_EE, ENC_EE_ID, ENC_EE_KEY);
-        KeyManagerFactory kmf = SSLInsts.getKeyManagerFactory("NewSunX509");
+        KeyManagerFactory kmf = KeyManagerFactory.getInstance("NewSunX509", "KonaSSL");
         kmf.init(keyStore, PASSWORD.toCharArray());
 
-        SSLContext context = SSLInsts.getSSLContext("TLCPv1.1");
+        SSLContext context = SSLContext.getInstance("TLCPv1.1", "KonaSSL");
         context.init(kmf.getKeyManagers(), tmf.getTrustManagers(), new SecureRandom());
         return context;
     }
 
     private static KeyStore createTrustStore(String caStr, String caId)
             throws Exception {
-        KeyStore trustStore = PKIXInsts.getKeyStore("PKCS12");
+        KeyStore trustStore = KeyStore.getInstance("PKCS12", "KonaPKIX");
         trustStore.load(null, null);
         trustStore.setCertificateEntry("tlcp-trust-demo", loadCert(caStr, caId));
         return trustStore;
@@ -315,7 +332,7 @@ public class TLCPWithJettyDemo {
             String signEeStr, String signEeId, String signEeKeyStr,
             String encEeStr, String encEeId, String encEeKeyStr)
             throws Exception {
-        KeyStore keyStore = PKIXInsts.getKeyStore("PKCS12");
+        KeyStore keyStore = KeyStore.getInstance("PKCS12", "KonaPKIX");
         keyStore.load(null, null);
 
         keyStore.setKeyEntry("tlcp-sign-ee-demo",
@@ -332,8 +349,8 @@ public class TLCPWithJettyDemo {
 
     private static X509Certificate loadCert(String certPEM, String id)
             throws Exception {
-        CertificateFactory certFactory = PKIXInsts.getCertificateFactory(
-                "X.509");
+        CertificateFactory certFactory = CertificateFactory.getInstance(
+                "X.509", "KonaPKIX");
         X509Certificate x509Cert = (X509Certificate) certFactory.generateCertificate(
                 new ByteArrayInputStream(certPEM.getBytes()));
 
@@ -348,7 +365,7 @@ public class TLCPWithJettyDemo {
     private static PrivateKey loadPrivateKey(String keyPEM) throws Exception {
         PKCS8EncodedKeySpec privateKeySpec = new PKCS8EncodedKeySpec(
                 Base64.getMimeDecoder().decode(keyPEM));
-        KeyFactory keyFactory = CryptoInsts.getKeyFactory("EC");
+        KeyFactory keyFactory = KeyFactory.getInstance("EC", CryptoInsts.PROV);
         return keyFactory.generatePrivate(privateKeySpec);
     }
 

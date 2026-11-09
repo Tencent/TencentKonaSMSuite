@@ -1,8 +1,33 @@
+/*
+ * Copyright (c) 2022, 2023, Oracle and/or its affiliates. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License version 2 only, as
+ * published by the Free Software Foundation.  Oracle designates this
+ * particular file as subject to the "Classpath" exception as provided
+ * by Oracle in the LICENSE file that accompanied this code.
+ *
+ * This code is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * version 2 for more details (a copy is included in the LICENSE file that
+ * accompanied this code).
+ *
+ * You should have received a copy of the GNU General Public License version
+ * 2 along with this work; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ *
+ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
+ * or visit www.oracle.com if you need additional information or have any
+ * questions.
+ */
+
 package com.tencent.kona.sun.security.ssl;
 
-import com.tencent.kona.crypto.provider.SM2PublicKey;
 import com.tencent.kona.crypto.spec.SM2KeyAgreementParamSpec;
-import com.tencent.kona.crypto.util.Constants;
+import com.tencent.kona.crypto.spec.SM2PublicKeySpec;
+import com.tencent.kona.sun.security.action.GetPropertyAction;
 import com.tencent.kona.sun.security.ssl.SM2EKeyExchange.SM2ECredentials;
 import com.tencent.kona.sun.security.ssl.SM2EKeyExchange.SM2EPossession;
 import com.tencent.kona.sun.security.ssl.SSLHandshake.HandshakeMessage;
@@ -13,9 +38,13 @@ import com.tencent.kona.sun.security.util.HexDumpEncoder;
 import javax.crypto.SecretKey;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.security.CryptoPrimitive;
+import java.security.GeneralSecurityException;
+import java.security.KeyFactory;
 import java.security.interfaces.ECPrivateKey;
 import java.security.interfaces.ECPublicKey;
 import java.text.MessageFormat;
+import java.util.EnumSet;
 import java.util.Locale;
 
 /**
@@ -31,6 +60,23 @@ public class SM2EClientKeyExchange {
     private static final class SM2EClientKeyExchangeMessage
             extends HandshakeMessage {
         private static final byte CURVE_NAMED_CURVE = (byte)0x03;
+
+        // GB/T 38636-2020 6.4.5.8 requires the ClientECDHEParams to be a
+        // u16 length-prefixed vector.  Historically Kona has omitted that
+        // prefix and written the parameters bare, which matches what most
+        // deployed TLCP peers still expect on the wire.
+        //
+        // Opt in to the strict, standards-compliant framing with:
+        //   -Dcom.tencent.kona.ssl.tlcp.strictClientKeyExchange=true
+        //
+        // The server-side parser accepts both framings regardless of this
+        // setting, so a Kona server can talk to both formats out of the
+        // box.
+        private static final boolean STRICT_CKE_FORMAT
+                = Boolean.parseBoolean(GetPropertyAction.privilegedGetProperty(
+                        "com.tencent.kona.ssl.tlcp.strictClientKeyExchange",
+                        "false"));
+
         private final byte[] encodedPoint;
 
         SM2EClientKeyExchangeMessage(HandshakeContext handshakeContext,
@@ -44,10 +90,24 @@ public class SM2EClientKeyExchange {
                                      ByteBuffer m) throws IOException {
             super(handshakeContext);
 
-            Record.getInt8(m);
-            Record.getInt16(m);
-
             if (m.remaining() != 0) {       // explicit PublicValueEncoding
+                // Accept both framings for interoperability:
+                //   - Legacy (what Kona has historically emitted, and
+                //     what most deployed TLCP peers still expect):
+                //         curve_type(1) | named_curve(2) | u8-len point
+                //   - GB/T 38636-2020 6.4.5.8 compliant:
+                //         u16 len | curve_type(1) | named_curve(2)
+                //                 | u8-len point
+                // The first byte disambiguates: a legacy message starts
+                // with curve_type = 0x03 (named_curve), while a compliant
+                // message starts with the high byte of a u16 length whose
+                // value is always well under 256 for an SM2 point, i.e.
+                // 0x00.
+                if (m.get(m.position()) == 0) {
+                    Record.getInt16(m);     // ClientECDHEParams length
+                }
+                Record.getInt8(m);          // curve_type (named_curve)
+                Record.getInt16(m);         // named_curve id
                 this.encodedPoint = Record.getBytes8(m);
             } else {
                 this.encodedPoint = new byte[0];
@@ -63,17 +123,27 @@ public class SM2EClientKeyExchange {
         public int messageLength() {
             if (encodedPoint == null || encodedPoint.length == 0) {
                 return 0;
-            } else {
-                return 1 + encodedPoint.length + 3;
             }
+            // curve_type (1) + named_curve (2)
+            //   + u8 point length (1) + point (N)
+            int paramsLength = 1 + 2 + 1 + encodedPoint.length;
+            // Prepend the u16 ClientECDHEParams length when strict
+            // GB/T 38636-2020 framing is requested.
+            return STRICT_CKE_FORMAT ? 2 + paramsLength : paramsLength;
         }
 
         @Override
         public void send(HandshakeOutStream hos) throws IOException {
-            hos.putInt8(CURVE_NAMED_CURVE);
-            hos.putInt16(NamedGroup.CURVESM2.id);
-
             if (encodedPoint != null && encodedPoint.length != 0) {
+                if (STRICT_CKE_FORMAT) {
+                    // GB/T 38636-2020 6.4.5.8: wrap ClientECDHEParams in
+                    // a u16 length-prefixed vector.  The wrapped content
+                    // is curve_type(1) + named_curve(2)
+                    //     + u8-prefixed ECPoint(1 + encodedPoint.length).
+                    hos.putInt16(1 + 2 + 1 + encodedPoint.length);
+                }
+                hos.putInt8(CURVE_NAMED_CURVE);
+                hos.putInt16(NamedGroup.CURVESM2.id);
                 hos.putBytes8(encodedPoint);
             }
         }
@@ -175,10 +245,8 @@ public class SM2EClientKeyExchange {
                         "Not supported key exchange type");
             } else {
                 SM2KeyAgreementParamSpec params = new SM2KeyAgreementParamSpec(
-                        Constants.defaultId(),
                         (ECPrivateKey) tlcpPossession.popEncPrivateKey,
                         (ECPublicKey) tlcpPossession.popEncPublicKey,
-                        Constants.defaultId(),
                         (ECPublicKey) tlcpCredentials.popEncPublicKey,
                         false,
                         48);
@@ -261,8 +329,30 @@ public class SM2EClientKeyExchange {
             }
 
             // create the credentials
-            shc.handshakeCredentials.add(new SM2ECredentials(
-                    new SM2PublicKey(cke.encodedPoint), namedGroup));
+            try {
+                KeyFactory keyFactory = KeyFactory.getInstance("SM2");
+                ECPublicKey ecPublicKey = (ECPublicKey) keyFactory.generatePublic(
+                        new SM2PublicKeySpec(cke.encodedPoint));
+                SSLCredentials sslCredentials = new SM2EKeyExchange.SM2ECredentials(
+                        ecPublicKey, namedGroup);
+                if (shc.algorithmConstraints != null &&
+                        sslCredentials instanceof NamedGroupCredentials) {
+                    NamedGroupCredentials namedGroupCredentials
+                            = (NamedGroupCredentials) sslCredentials;
+                    if (!shc.algorithmConstraints.permits(
+                            EnumSet.of(CryptoPrimitive.KEY_AGREEMENT),
+                            namedGroupCredentials.getPublicKey())) {
+                        shc.conContext.fatal(Alert.INSUFFICIENT_SECURITY,
+                            "ClientKeyExchange for " + namedGroup +
+                            " does not comply with algorithm constraints");
+                    }
+                }
+
+                shc.handshakeCredentials.add(sslCredentials);
+            } catch (GeneralSecurityException e) {
+                throw shc.conContext.fatal(Alert.UNEXPECTED_MESSAGE,
+                        "Cannot decode ECDH PublicKey: " + namedGroup);
+            }
 
             TLCPCredentials tlcpCredentials = null;
             for (SSLCredentials sslCredentials : shc.handshakeCredentials) {
@@ -274,10 +364,8 @@ public class SM2EClientKeyExchange {
 
             // update the states
             SM2KeyAgreementParamSpec params = new SM2KeyAgreementParamSpec(
-                    Constants.defaultId(),
                     sm2ePossession.popEncPrivateKey,
                     sm2ePossession.popEncPublicKey,
-                    Constants.defaultId(),
                     (ECPublicKey) tlcpCredentials.popEncPublicKey,
                     true,
                     48);

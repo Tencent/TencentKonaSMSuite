@@ -1,14 +1,31 @@
+/*
+ * Copyright (C) 2022, 2023, Tencent. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License version 2 only, as
+ * published by the Free Software Foundation.
+ *
+ * This code is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * version 2 for more details (a copy is included in the LICENSE file that
+ * accompanied this code).
+ *
+ * You should have received a copy of the GNU General Public License version
+ * 2 along with this work; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
 package com.tencent.kona.pkix.provider;
 
 import com.tencent.kona.crypto.util.Constants;
 import com.tencent.kona.pkix.KonaPKIXProvider;
-import com.tencent.kona.pkix.PKIXInsts;
 import com.tencent.kona.pkix.TestUtils;
 import com.tencent.kona.sun.security.util.KnownOIDs;
 import com.tencent.kona.sun.security.util.ObjectIdentifier;
 import com.tencent.kona.sun.security.x509.AlgorithmId;
 import com.tencent.kona.sun.security.x509.SMCertificate;
-import com.tencent.kona.sun.security.x509.X509Key;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -20,6 +37,8 @@ import java.security.cert.Certificate;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509CRL;
 import java.security.cert.X509Certificate;
+import java.security.interfaces.ECPublicKey;
+import java.security.interfaces.RSAPublicKey;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Iterator;
@@ -37,45 +56,39 @@ public class CertificateFactoryTest {
 
     @Test
     public void testGetCertificateFactory() throws Exception {
-        CertificateFactory cf = PKIXInsts.getCertificateFactory("X.509");;
+        CertificateFactory cf = CertificateFactory.getInstance("X.509", "KonaPKIX");
         Assertions.assertTrue(cf.getProvider() instanceof KonaPKIXProvider);
     }
 
     @Test
     public void testGenCertCaRsaRsa() throws Exception {
-        CertificateFactory cf = PKIXInsts.getCertificateFactory("X.509");
+        CertificateFactory cf = CertificateFactory.getInstance("X.509", "KonaPKIX");
         X509Certificate cert = (X509Certificate) cf.generateCertificate(
                 new ByteArrayInputStream(TestUtils.certBytes("ca-rsarsa.crt")));
-        X509Key pubKey = (X509Key) cert.getPublicKey();
-        AlgorithmId algId = pubKey.getAlgorithmId();
-        Assertions.assertEquals(KnownOIDs.RSA.value(), algId.getOID().toString());
-        Assertions.assertEquals("RSA", algId.getName());
+        RSAPublicKey pubKey = (RSAPublicKey) cert.getPublicKey();
+        Assertions.assertEquals("RSA", pubKey.getAlgorithm());
         Assertions.assertEquals(KnownOIDs.SHA256withRSA.value(), cert.getSigAlgOID());
         Assertions.assertEquals("SHA256withRSA", cert.getSigAlgName());
     }
 
     @Test
     public void testGenCertCaP256Ecdsa() throws Exception {
-        CertificateFactory cf = PKIXInsts.getCertificateFactory("X.509");
+        CertificateFactory cf = CertificateFactory.getInstance("X.509", "KonaPKIX");
         X509Certificate cert = (X509Certificate) cf.generateCertificate(
                 new ByteArrayInputStream(TestUtils.certBytes("ca-p256ecdsa.crt")));
-        X509Key pubKey = (X509Key) cert.getPublicKey();
-        AlgorithmId algId = pubKey.getAlgorithmId();
-        Assertions.assertEquals(KnownOIDs.EC.value(), algId.getOID().toString());
-        Assertions.assertEquals("EC", algId.getName());
+        ECPublicKey pubKey = (ECPublicKey) cert.getPublicKey();
+        Assertions.assertEquals("EC", pubKey.getAlgorithm());
         Assertions.assertEquals(KnownOIDs.SHA256withECDSA.value(), cert.getSigAlgOID());
         Assertions.assertEquals("SHA256withECDSA", cert.getSigAlgName());
     }
 
     @Test
     public void testGenCertCaP256Sm2() throws Exception {
-        CertificateFactory cf = PKIXInsts.getCertificateFactory("X.509");
+        CertificateFactory cf = CertificateFactory.getInstance("X.509", "KonaPKIX");
         X509Certificate cert = (X509Certificate) cf.generateCertificate(
                 new ByteArrayInputStream(TestUtils.certBytes("ca-p256sm2.crt")));
-        X509Key pubKey = (X509Key) cert.getPublicKey();
-        AlgorithmId algId = pubKey.getAlgorithmId();
-        Assertions.assertEquals(KnownOIDs.EC.value(), algId.getOID().toString());
-        Assertions.assertEquals("EC", algId.getName());
+        ECPublicKey pubKey = (ECPublicKey) cert.getPublicKey();
+        Assertions.assertEquals("EC", pubKey.getAlgorithm());
         Assertions.assertEquals(
                 KnownOIDs.SM3withSM2.value(),
                 cert.getSigAlgOID());
@@ -84,13 +97,11 @@ public class CertificateFactoryTest {
 
     @Test
     public void testGenCertCaSm2Ecdsa() throws Exception {
-        CertificateFactory cf = PKIXInsts.getCertificateFactory("X.509");
+        CertificateFactory cf = CertificateFactory.getInstance("X.509", "KonaPKIX");
         X509Certificate cert = (X509Certificate) cf.generateCertificate(
                 new ByteArrayInputStream(TestUtils.certBytes("ca-sm2ecdsa.crt")));
-        X509Key pubKey = (X509Key) cert.getPublicKey();
-        AlgorithmId algId = pubKey.getAlgorithmId();
-        Assertions.assertEquals(KnownOIDs.EC.value(), algId.getOID().toString());
-        Assertions.assertEquals("EC", algId.getName());
+        ECPublicKey pubKey = (ECPublicKey) cert.getPublicKey();
+        Assertions.assertEquals("EC", pubKey.getAlgorithm());
         Assertions.assertEquals(
                 KnownOIDs.SHA256withECDSA.value(),
                 cert.getSigAlgOID());
@@ -99,13 +110,11 @@ public class CertificateFactoryTest {
 
     @Test
     public void testGenCertCaSm2Sm2() throws Exception {
-        CertificateFactory cf = PKIXInsts.getCertificateFactory("X.509");
+        CertificateFactory cf = CertificateFactory.getInstance("X.509", "KonaPKIX");
         X509Certificate cert = (X509Certificate) cf.generateCertificate(
                 new ByteArrayInputStream(TestUtils.certBytes("ca-sm2sm2.crt")));
-        X509Key pubKey = (X509Key) cert.getPublicKey();
-        AlgorithmId algId = pubKey.getAlgorithmId();
-        Assertions.assertEquals(KnownOIDs.EC.value(), algId.getOID().toString());
-        Assertions.assertEquals("EC", algId.getName());
+        ECPublicKey pubKey = (ECPublicKey) cert.getPublicKey();
+        Assertions.assertEquals("EC", pubKey.getAlgorithm());
         Assertions.assertEquals(
                 KnownOIDs.SM3withSM2.value(),
                 cert.getSigAlgOID());
@@ -114,7 +123,7 @@ public class CertificateFactoryTest {
 
     @Test
     public void testSetId() throws Exception {
-        CertificateFactory cf = PKIXInsts.getCertificateFactory("X.509");
+        CertificateFactory cf = CertificateFactory.getInstance("X.509", "KonaPKIX");
         SMCertificate sm2Cert = (SMCertificate) cf.generateCertificate(
                 new ByteArrayInputStream(TestUtils.certBytes("ca-sm2sm2-id.crt")));
         Assertions.assertArrayEquals(
@@ -147,7 +156,7 @@ public class CertificateFactoryTest {
                 "ca-sm2sm2.crt",
                 "ca-sm2ecdsa.crt").getBytes(StandardCharsets.UTF_8);
 
-        CertificateFactory cf = PKIXInsts.getCertificateFactory("X.509");
+        CertificateFactory cf = CertificateFactory.getInstance("X.509", "KonaPKIX");
         Collection<? extends Certificate> certs = cf.generateCertificates(
                 new ByteArrayInputStream(certBytes));
         Iterator<? extends Certificate> iterator = certs.iterator();
@@ -165,7 +174,7 @@ public class CertificateFactoryTest {
 
     @Test
     public void testGetCertPathEncodings() throws Exception {
-        CertificateFactory cf = PKIXInsts.getCertificateFactory("X.509");
+        CertificateFactory cf = CertificateFactory.getInstance("X.509", "KonaPKIX");
         Iterator<String> it = cf.getCertPathEncodings();
         Assertions.assertEquals("PkiPath", it.next());
         Assertions.assertEquals("PKCS7", it.next());
@@ -180,7 +189,7 @@ public class CertificateFactoryTest {
         certs.add(TestUtils.certAsFile("ca-sm2sm2.crt"));
         certs.add(TestUtils.certAsFile("ca-sm2ecdsa.crt"));
 
-        CertificateFactory cf = PKIXInsts.getCertificateFactory("X.509");
+        CertificateFactory cf = CertificateFactory.getInstance("X.509", "KonaPKIX");
 
         CertPath certPath = cf.generateCertPath(certs);
         Assertions.assertEquals(certs.size(), certPath.getCertificates().size());
@@ -211,7 +220,7 @@ public class CertificateFactoryTest {
 
     private void testGenCRL(String crlFileName, ObjectIdentifier sigAlgOid)
             throws Exception {
-        CertificateFactory cf = PKIXInsts.getCertificateFactory("X.509");
+        CertificateFactory cf = CertificateFactory.getInstance("X.509", "KonaPKIX");
         X509CRL crl = (X509CRL) cf.generateCRL(new ByteArrayInputStream(
                 TestUtils.crlBytes(crlFileName)));
         Assertions.assertEquals(sigAlgOid.toString(), crl.getSigAlgOID());
@@ -219,7 +228,7 @@ public class CertificateFactoryTest {
 
     @Test
     public void testGenCRLs() throws Exception {
-        CertificateFactory cf = PKIXInsts.getCertificateFactory("X.509");
+        CertificateFactory cf = CertificateFactory.getInstance("X.509", "KonaPKIX");
 
         @SuppressWarnings("unchecked")
         List<? extends X509CRL> crls = (List<? extends X509CRL>) cf.generateCRLs(

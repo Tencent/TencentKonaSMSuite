@@ -1,8 +1,30 @@
+/*
+ * Copyright (C) 2022, 2024, Tencent. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation. Tencent designates
+ * this particular file as subject to the "Classpath" exception as provided
+ * in the LICENSE file that accompanied this code.
+ *
+ * This code is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License version 2 for more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program; if not, write to the Free Software Foundation, Inc.,
+ * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
 package com.tencent.kona.jdk.internal.misc;
 
 import static com.tencent.kona.crypto.CryptoUtils.*;
 
 import javax.crypto.spec.SecretKeySpec;
+import java.io.Console;
+import java.io.InputStream;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.net.InetAddress;
@@ -19,17 +41,24 @@ import java.security.spec.AlgorithmParameterSpec;
 import java.security.spec.EncodedKeySpec;
 
 /**
- * The utilities for operating SharedSecrets cross JDK 8, 11 and 17.
+ * The utilities for operating SharedSecrets cross JDK 8, 11, 17 and 21.
  */
 public class SharedSecretsUtil {
 
+    // Use SharedSecrets by default on JDK 8
     private static final boolean USE_SHARED_SECRETS
-            = privilegedGetBoolProperty("com.tencent.misc.useSharedSecrets",
+            = privilegedGetBoolProperty("com.tencent.kona.misc.useSharedSecrets",
                     isJdk8() ? "true" : "false");
 
     /* JavaLangAccess */
     private static final Method langNewStringNoRepl;
+    private static final Method initialSystemIn;
     private static final Object langAccess;
+
+    /* JavaIOAccess */
+    private static final Method console;
+    private static final Method charset;
+    private static final Object ioAccess;
 
     /* JavaxCryptoSpecAccess */
     private static final Method cryptoSpecClearSecretKeySpec;
@@ -50,87 +79,77 @@ public class SharedSecretsUtil {
     private static final Object secSpecAccess;
 
     static {
-        Class<?> sharedSecretsClass = null;
-
-        Class<?> javaLangAccessClass = null;
-        Class<?> javaxCryptoSpecAccessClass = null;
-        Class<?> inetAddressAccessClass = null;
-        Class<?> secSignatureAccessClass = null;
-        Class<?> secSpecAccessClass = null;
-
         if (useSharedSecrets()) {
-            try {
-                if (isJdk8()) {
-                    sharedSecretsClass = Class.forName("sun.misc.SharedSecrets");
+            Class<?> sharedSecretsClass = getSharedSecretsClass();
 
-                    javaLangAccessClass = Class.forName("sun.misc.JavaLangAccess");
-                    inetAddressAccessClass = Class.forName("sun.misc.JavaNetAccess");
-                    secSignatureAccessClass = Class.forName("sun.misc.JavaSecuritySignatureAccess");
-                } else if (isJdk11()) {
-                    sharedSecretsClass = Class.forName("jdk.internal.misc.SharedSecrets");
+            Class<?> javaLangAccessClass = null;
+            Class<?> javaIOAccessClass = null;
+            Class<?> javaxCryptoSpecAccessClass = null;
+            Class<?> inetAddressAccessClass = null;
+            Class<?> secSignatureAccessClass = null;
+            Class<?> secSpecAccessClass = null;
 
-                    javaLangAccessClass = Class.forName("jdk.internal.misc.JavaLangAccess");
-                    inetAddressAccessClass = Class.forName("jdk.internal.misc.JavaNetInetAddressAccess");
-                    secSignatureAccessClass = Class.forName("jdk.internal.misc.JavaSecuritySignatureAccess");
-                } else if (isJdk17()) {
-                    sharedSecretsClass = Class.forName("jdk.internal.access.SharedSecrets");
-
-                    javaLangAccessClass = Class.forName("jdk.internal.access.JavaLangAccess");
-                    javaxCryptoSpecAccessClass = Class.forName("jdk.internal.access.JavaxCryptoSpecAccess");
-                    inetAddressAccessClass = Class.forName("jdk.internal.access.JavaNetInetAddressAccess");
-                    secSignatureAccessClass = Class.forName("jdk.internal.access.JavaSecuritySignatureAccess");
-                    secSpecAccessClass = Class.forName("jdk.internal.access.JavaSecuritySpecAccess");
-                }
-            } catch (ClassNotFoundException e) {
-                throw new InternalError("Cannot get SharedSecrets class", e);
+            if (isJdk8()) {
+                javaLangAccessClass = getClass("sun.misc.JavaLangAccess");
+                javaIOAccessClass = getClass("sun.misc.JavaIOAccess");
+                inetAddressAccessClass = getClass("sun.misc.JavaNetAccess");
+                secSignatureAccessClass = getClass("sun.misc.JavaSecuritySignatureAccess");
+            } else if (isJdk11()) {
+                javaLangAccessClass = getClass("jdk.internal.misc.JavaLangAccess");
+                javaIOAccessClass = getClass("jdk.internal.misc.JavaIOAccess");
+                inetAddressAccessClass = getClass("jdk.internal.misc.JavaNetInetAddressAccess");
+                secSignatureAccessClass = getClass("jdk.internal.misc.JavaSecuritySignatureAccess");
+            } else if (isJdk17() || isJdk21()) {
+                javaLangAccessClass = getClass("jdk.internal.access.JavaLangAccess");
+                javaIOAccessClass = getClass("jdk.internal.access.JavaIOAccess");
+                javaxCryptoSpecAccessClass = getClass("jdk.internal.access.JavaxCryptoSpecAccess");
+                inetAddressAccessClass = getClass("jdk.internal.access.JavaNetInetAddressAccess");
+                secSignatureAccessClass = getClass("jdk.internal.access.JavaSecuritySignatureAccess");
+                secSpecAccessClass = getClass("jdk.internal.access.JavaSecuritySpecAccess");
             }
-        }
 
-        if (sharedSecretsClass != null) {
-            try {
-                langNewStringNoRepl = isJdk8()
-                        ? null : javaLangAccessClass.getMethod(
-                                "newStringNoRepl", byte[].class, Charset.class);
+            langNewStringNoRepl = getMethod(javaLangAccessClass,
+                            "newStringNoRepl", byte[].class, Charset.class);
+            initialSystemIn = getMethod(javaLangAccessClass, "initialSystemIn");
 
-                cryptoSpecClearSecretKeySpec = javaxCryptoSpecAccessClass != null
-                        ? javaxCryptoSpecAccessClass.getMethod(
-                                "clearSecretKeySpec", SecretKeySpec.class)
-                        : null;
+            console = getMethod(javaIOAccessClass, "console");
+            charset = getMethod(javaIOAccessClass, "charset");
 
-                netInetAddressGetOriginalHostName = inetAddressAccessClass.getMethod(
-                        "getOriginalHostName", InetAddress.class);
+            cryptoSpecClearSecretKeySpec = getMethod(javaxCryptoSpecAccessClass,
+                            "clearSecretKeySpec", SecretKeySpec.class);
 
-                secSignatureInitVerifyWithPubKey = secSignatureAccessClass.getMethod(
-                        "initVerify", Signature.class, PublicKey.class,
-                        AlgorithmParameterSpec.class);
-                secSignatureInitVerifyWithCert = secSignatureAccessClass.getMethod(
-                        "initVerify", Signature.class, Certificate.class,
-                        AlgorithmParameterSpec.class);
-                secSignatureInitSign = secSignatureAccessClass.getMethod(
-                        "initSign", Signature.class, PrivateKey.class,
-                        AlgorithmParameterSpec.class, SecureRandom.class);
+            netInetAddressGetOriginalHostName = getMethod(inetAddressAccessClass,
+                    "getOriginalHostName", InetAddress.class);
 
-                secSpecClearEncodedKeySpec = secSpecAccessClass == null
-                        ? null : secSpecAccessClass.getMethod(
-                                "clearEncodedKeySpec", EncodedKeySpec.class);
-            } catch (NoSuchMethodException e) {
-                throw new InternalError("Cannot get method", e);
-            }
+            secSignatureInitVerifyWithPubKey = getMethod(secSignatureAccessClass,
+                    "initVerify", Signature.class, PublicKey.class,
+                    AlgorithmParameterSpec.class);
+            secSignatureInitVerifyWithCert = getMethod(secSignatureAccessClass,
+                    "initVerify", Signature.class, Certificate.class,
+                    AlgorithmParameterSpec.class);
+            secSignatureInitSign = getMethod(secSignatureAccessClass,
+                    "initSign", Signature.class, PrivateKey.class,
+                    AlgorithmParameterSpec.class, SecureRandom.class);
+
+            secSpecClearEncodedKeySpec = getMethod(secSpecAccessClass,
+                            "clearEncodedKeySpec", EncodedKeySpec.class);
 
             langAccess = getAccessObject(sharedSecretsClass, "getJavaLangAccess");
-            cryptoSpecAccess = isJdk17()
-                    ? getAccessObject(sharedSecretsClass, "getJavaxCryptoSpecAccess")
-                    : null;
+            ioAccess = getAccessObject(sharedSecretsClass, "getJavaIOAccess");
+            cryptoSpecAccess = getAccessObject(sharedSecretsClass, "getJavaxCryptoSpecAccess");
             netInetAddressAccess = isJdk8()
                     ? getAccessObject(sharedSecretsClass, "getJavaNetAccess")
                     : getAccessObject(sharedSecretsClass, "getJavaNetInetAddressAccess");
             secSignatureAccess = getAccessObject(sharedSecretsClass, "getJavaSecuritySignatureAccess");
-            secSpecAccess = isJdk17()
-                    ? getAccessObject(sharedSecretsClass, "getJavaSecuritySpecAccess")
-                    : null;
+            secSpecAccess = getAccessObject(sharedSecretsClass, "getJavaSecuritySpecAccess");
         } else {
             langNewStringNoRepl = null;
+            initialSystemIn = null;
             langAccess = null;
+
+            console = null;
+            charset = null;
+            ioAccess = null;
 
             cryptoSpecClearSecretKeySpec = null;
             cryptoSpecAccess = null;
@@ -152,6 +171,42 @@ public class SharedSecretsUtil {
         return USE_SHARED_SECRETS && !isAndroid();
     }
 
+    private static Class<?> getSharedSecretsClass() {
+        if (isJdk8()) {
+            return getClass("sun.misc.SharedSecrets");
+        } else if (isJdk11()) {
+            return getClass("jdk.internal.misc.SharedSecrets");
+        } else if (isJdk17() || isJdk21()) {
+            return getClass("jdk.internal.access.SharedSecrets");
+        } else {
+            return null;
+        }
+    }
+
+    private static Class<?> getClass(String className) {
+        Class<?> clazz = null;
+        try {
+            clazz = Class.forName(className);
+        } catch (ClassNotFoundException e) {
+            // Do nothing
+        }
+        return clazz;
+    }
+
+    private static Method getMethod(Class<?> clazz,
+            String name, Class<?>... parameterTypes) {
+        Method method = null;
+        if (clazz != null) {
+            try {
+                method = clazz.getMethod(name, parameterTypes);
+            } catch (NoSuchMethodException e) {
+                // Do nothing
+            }
+        }
+
+        return method;
+    }
+
     /* JavaLangAccess Start */
     public static String langNewStringNoRepl(byte[] bytes, Charset cs)
             throws CharacterCodingException {
@@ -166,11 +221,48 @@ public class SharedSecretsUtil {
             throw new RuntimeException("getOriginalHostName failed", e);
         }
     }
+
+    public static InputStream initialSystemIn() {
+        if (initialSystemIn == null) {
+            return System.in;
+        }
+
+        try {
+            return (InputStream) initialSystemIn.invoke(langAccess);
+        } catch (IllegalAccessException | InvocationTargetException e) {
+            throw new RuntimeException("initialSystemIn failed", e);
+        }
+    }
     /* JavaLangAccess End */
 
+    /* JavaIOAccess Start */
+    public static Console console() {
+        if (console == null) {
+            return null;
+        }
+
+        try {
+            return (Console) console.invoke(ioAccess);
+        } catch (IllegalAccessException | InvocationTargetException e) {
+            throw new RuntimeException("console failed", e);
+        }
+    }
+
+    public static Charset charset() {
+        if (charset == null) {
+            return null;
+        }
+
+        try {
+            return (Charset) charset.invoke(ioAccess);
+        } catch (IllegalAccessException | InvocationTargetException e) {
+            throw new RuntimeException("charset failed", e);
+        }
+    }
+    /* JavaIOAccess End */
+
     /* JavaxCryptoSpecAccess Start */
-    public static void cryptoSpecClearSecretKeySpec(SecretKeySpec keySpec)
-            throws CharacterCodingException {
+    public static void cryptoSpecClearSecretKeySpec(SecretKeySpec keySpec) {
         if (cryptoSpecClearSecretKeySpec == null) {
             return;
         }
@@ -188,13 +280,13 @@ public class SharedSecretsUtil {
             InetAddress inetAddress) {
         if (netInetAddressGetOriginalHostName == null) {
             return inetAddress.getHostName();
-        } else {
-            try {
-                return (String) netInetAddressGetOriginalHostName.invoke(
-                        netInetAddressAccess, inetAddress);
-            } catch (IllegalAccessException | InvocationTargetException e) {
-                throw new RuntimeException("getOriginalHostName failed", e);
-            }
+        }
+
+        try {
+            return (String) netInetAddressGetOriginalHostName.invoke(
+                    netInetAddressAccess, inetAddress);
+        } catch (IllegalAccessException | InvocationTargetException e) {
+            throw new RuntimeException("getOriginalHostName failed", e);
         }
     }
     /* JavaNetInetAddressAccess End */
@@ -271,14 +363,20 @@ public class SharedSecretsUtil {
 
     private static Object getAccessObject(Class<?> sharedSecretsClass,
             String sharedSecretedMethodName) {
-        try {
-            Method sharedSecretedMethod = sharedSecretsClass.getDeclaredMethod(
-                    sharedSecretedMethodName);
-            sharedSecretedMethod.setAccessible(true);
-            return sharedSecretedMethod.invoke(null);
-        } catch (IllegalAccessException | InvocationTargetException
-                | NoSuchMethodException e) {
-            throw new InternalError("Cannot get access object", e);
+        Object accessObject = null;
+
+        if (sharedSecretsClass != null) {
+            try {
+                Method sharedSecretedMethod = sharedSecretsClass.getDeclaredMethod(
+                        sharedSecretedMethodName);
+                sharedSecretedMethod.setAccessible(true);
+                accessObject = sharedSecretedMethod.invoke(null);
+            } catch (IllegalAccessException | InvocationTargetException
+                    | NoSuchMethodException e) {
+                // Do nothing
+            }
         }
+
+        return accessObject;
     }
 }

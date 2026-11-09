@@ -1,16 +1,55 @@
+/*
+ * Copyright (C) 2022, 2025, Tencent. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation. Tencent designates
+ * this particular file as subject to the "Classpath" exception as provided
+ * in the LICENSE file that accompanied this code.
+ *
+ * This code is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License version 2 for more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program; if not, write to the Free Software Foundation, Inc.,
+ * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
 package com.tencent.kona.crypto;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.math.BigInteger;
 import java.security.AccessController;
 import java.security.PrivilegedAction;
 import java.security.spec.ECPoint;
+import java.util.Locale;
+import java.util.regex.Pattern;
 
 import com.tencent.kona.crypto.util.RangeUtil;
 import com.tencent.kona.java.util.HexFormat;
-import com.tencent.kona.crypto.util.Constants;
 import com.tencent.kona.sun.security.util.ArrayUtil;
 
+import static com.tencent.kona.crypto.util.Constants.*;
+
 public final class CryptoUtils {
+
+    private static final String OS = privilegedGetProperty("os.name");
+    private static final String ARCH = privilegedGetProperty("os.arch");
+
+    private static final String JDK_VERSION = privilegedGetProperty(
+            "java.specification.version");
+
+    private static final String JDK_VENDOR = privilegedGetProperty(
+            "java.specification.vendor");
+
+    // Java, Native or NativeOneShot
+    private static final String DEFAULT_CRYPTO = privilegedGetProperty(
+            "com.tencent.kona.defaultCrypto", "Java");
 
     public static String privilegedGetProperty(String key, String def) {
         return AccessController.doPrivileged(
@@ -32,19 +71,54 @@ public final class CryptoUtils {
     }
 
     public static boolean isJdk8() {
-        return Constants.JDK_VERSION.equals("1.8");
+        return JDK_VERSION.equals("1.8");
     }
 
     public static boolean isJdk11() {
-        return Constants.JDK_VERSION.equals("11");
+        return JDK_VERSION.equals("11");
     }
 
     public static boolean isJdk17() {
-        return Constants.JDK_VERSION.equals("17");
+        return JDK_VERSION.equals("17");
+    }
+
+    public static boolean isJdk21() {
+        return JDK_VERSION.equals("21");
     }
 
     public static boolean isAndroid() {
-        return Constants.JDK_VENDOR.contains("Android");
+        return JDK_VENDOR.contains("Android");
+    }
+
+    public static String defaultCrypto() {
+        return isLinux() && !isAndroid() ? DEFAULT_CRYPTO : "Java";
+    }
+
+    public static boolean isLinux() {
+        return isOs("linux");
+    }
+
+    public static boolean isMac() {
+        return isOs("mac");
+    }
+
+    private static boolean isOs(String osname) {
+        return OS.toLowerCase(Locale.ENGLISH).startsWith(
+                osname.toLowerCase(Locale.ENGLISH));
+    }
+
+    public static boolean isX64() {
+        return isArch("(amd64)|(x86_64)");
+    }
+
+    public static boolean isArm64() {
+        return isArch("aarch64");
+    }
+
+    private static boolean isArch(String arch) {
+        return Pattern.compile(arch, Pattern.CASE_INSENSITIVE)
+                .matcher(ARCH)
+                .matches();
     }
 
     private static final HexFormat HEX = HexFormat.of();
@@ -55,6 +129,13 @@ public final class CryptoUtils {
 
     public static byte[] toBytes(String hex) {
         return HEX.parseHex(hex);
+    }
+
+    // little-endian byte array
+    public static byte[] toBytesLE(String hex) {
+        byte[] byteArr = toBytes(hex);
+        ArrayUtil.reverse(byteArr);
+        return byteArr;
     }
 
     public static BigInteger toBigInt(byte[] value, int offset, int length) {
@@ -196,56 +277,71 @@ public final class CryptoUtils {
         return concat(data1, 0, data1.length, data2, 0, data2.length);
     }
 
-    public static void checkKey(byte[] key) {
-        if (key == null) {
-            throw new IllegalArgumentException("Missing key");
-        }
-
-        if (key.length == 0) {
-            throw new IllegalArgumentException("Empty key");
-        }
-    }
-
-    public static void checkKey(BigInteger key) {
-        if (key == null) {
-            throw new IllegalArgumentException("Missing key");
-        }
-    }
-
-    public static void checkKey(ECPoint pubKey) {
-        if (pubKey == null || pubKey.getAffineX() == null
-                || pubKey.getAffineY() == null) {
-            throw new IllegalArgumentException("Missing key");
-        }
-    }
-
     // Format: 0x04<x-coordinate><y-coordinate>
-    public static ECPoint pubKeyPoint(byte[] pubKey) {
-        if (pubKey.length != Constants.SM2_PUBKEY_LEN) {
+    public static ECPoint pubKeyPoint(byte[] encodedPubKey) {
+        if (encodedPubKey.length != SM2_PUBKEY_LEN) {
             throw new IllegalArgumentException(
-                    "The uncompressed raw public key must be 65-byte length: "
-                            + pubKey.length);
+                    "The encoded public key must be 65-bytes: "
+                            + encodedPubKey.length);
         }
 
-        BigInteger x = toBigInt(copy(pubKey, 1, 32));
-        BigInteger y = toBigInt(copy(pubKey, 33, 32));
+        if (encodedPubKey[0] != 0x04) {
+            throw new IllegalArgumentException(
+                    "The encoded public key must start with 0x04");
+        }
+
+        BigInteger x = toBigInt(copy(encodedPubKey, 1, 32));
+        BigInteger y = toBigInt(copy(encodedPubKey, 33, 32));
         return new ECPoint(x, y);
     }
 
-    public static byte[] pubKey(ECPoint pubKeyPoint) {
-        byte[] x = bigIntToBytes32(pubKeyPoint.getAffineX());
-        byte[] y = bigIntToBytes32(pubKeyPoint.getAffineY());
+    public static byte[] pubKey(ECPoint pubPoint) {
+        byte[] x = bigIntToBytes32(pubPoint.getAffineX());
+        byte[] y = bigIntToBytes32(pubPoint.getAffineY());
 
-        byte[] pubKey = new byte[Constants.SM2_PUBKEY_LEN];
-        byte[] flag = toBytes("04");
-        System.arraycopy(flag, 0, pubKey, 0, flag.length);
-        System.arraycopy(x, 0, pubKey, flag.length, x.length);
-        System.arraycopy(y, 0, pubKey, flag.length + x.length, y.length);
-        return pubKey;
+        byte[] encoded = new byte[65];
+        encoded[0] = 0x04;
+        System.arraycopy(x, 0, encoded, 1, 32);
+        System.arraycopy(y, 0, encoded, 33, 32);
+        return encoded;
     }
 
     public static byte[] priKey(BigInteger priKeyValue) {
         return bigIntToBytes32(priKeyValue);
+    }
+
+    public static void checkId(byte[] id) {
+        if (id.length >= 8192) {
+            throw new IllegalArgumentException(
+                    "The length of ID must be less than 8192-bytes");
+        }
+    }
+
+    public static byte[] toCompPubKey(byte[] uncompPubKey) {
+        if (uncompPubKey == null || uncompPubKey.length != SM2_PUBKEY_LEN
+                || uncompPubKey[0] != 0x04) {
+            throw new IllegalArgumentException("Invalid uncompressed SM2 public key");
+        }
+
+        byte[] compPubKey = new byte[SM2_PUBKEY_AFFINE_LEN + 1];
+        compPubKey[0] = (uncompPubKey[uncompPubKey.length - 1] & 1) == 0
+                ? (byte) 0x02 : (byte) 0x03;
+        System.arraycopy(uncompPubKey, 1, compPubKey, 1, SM2_PUBKEY_AFFINE_LEN);
+
+        return compPubKey;
+    }
+
+    public static byte[] readAllBytes(InputStream input) throws IOException {
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+
+        byte[] data = new byte[1024];
+        int bytesRead;
+
+        while ((bytesRead = input.read(data, 0, data.length)) != -1) {
+            buffer.write(data, 0, bytesRead);
+        }
+
+        return buffer.toByteArray();
     }
 
     private CryptoUtils() { }

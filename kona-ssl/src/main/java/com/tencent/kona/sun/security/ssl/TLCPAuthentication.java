@@ -1,6 +1,32 @@
+/*
+ * Copyright (c) 2018, 2022, Oracle and/or its affiliates. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License version 2 only, as
+ * published by the Free Software Foundation.  Oracle designates this
+ * particular file as subject to the "Classpath" exception as provided
+ * by Oracle in the LICENSE file that accompanied this code.
+ *
+ * This code is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * version 2 for more details (a copy is included in the LICENSE file that
+ * accompanied this code).
+ *
+ * You should have received a copy of the GNU General Public License version
+ * 2 along with this work; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ *
+ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
+ * or visit www.oracle.com if you need additional information or have any
+ * questions.
+ */
+
 package com.tencent.kona.sun.security.ssl;
 
 import com.tencent.kona.pkix.PKIXUtils;
+import com.tencent.kona.ssl.SSLUtils;
 
 import javax.net.ssl.X509ExtendedKeyManager;
 import java.security.PrivateKey;
@@ -10,13 +36,17 @@ import java.security.interfaces.ECKey;
 import java.security.interfaces.ECPublicKey;
 import java.security.spec.ECParameterSpec;
 import java.util.AbstractMap;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 
-final class TLCPAuthentication implements SSLAuthentication {
+import static com.tencent.kona.sun.security.ssl.TLCPCertificate.CertListFormat;
+import static com.tencent.kona.sun.security.ssl.TLCPCertificate.DEF_CERT_LIST_FORMAT;
 
-    static final TLCPAuthentication SM2 = new TLCPAuthentication("EC", "EC");
-    static final TLCPAuthentication SM2E = new TLCPAuthentication("EC", "EC");
+enum TLCPAuthentication implements SSLAuthentication {
+
+    SM2("EC", "EC");
 
     final String keyAlgorithm;
     final String[] keyTypes;
@@ -25,14 +55,6 @@ final class TLCPAuthentication implements SSLAuthentication {
                        String... keyTypes) {
         this.keyAlgorithm = keyAlgorithm;
         this.keyTypes = keyTypes;
-    }
-
-    static TLCPAuthentication valueOf(SignatureScheme signatureScheme) {
-        if (signatureScheme == SignatureScheme.SM2SIG_SM3) {
-            return SM2;
-        }
-
-        return null;
     }
 
     @Override
@@ -66,7 +88,7 @@ final class TLCPAuthentication implements SSLAuthentication {
             });
         }   // Otherwise, SSL/TLS does not use this method.
 
-        return new Map.Entry[0];
+        return (Map.Entry<Byte, HandshakeProducer>[])(new Map.Entry[0]);
     }
 
     static final class TLCPPossession implements SSLPossession {
@@ -82,6 +104,8 @@ final class TLCPAuthentication implements SSLAuthentication {
         final X509Certificate[] popEncCerts;
         final X509Certificate popEncCert;
         final PublicKey popEncPublicKey;
+
+        final X509Certificate[] popCerts;
 
         TLCPPossession(PrivateKey popSignPrivateKey,
                        X509Certificate[] popSignCerts,
@@ -106,6 +130,8 @@ final class TLCPAuthentication implements SSLAuthentication {
                 popEncCert = null;
                 popEncPublicKey = null;
             }
+
+            popCerts = popCerts();
         }
 
         TLCPPossession(PossessionEntry signPossEntry,
@@ -119,6 +145,34 @@ final class TLCPAuthentication implements SSLAuthentication {
             this.popEncCerts = encPossEntry.popCerts;
             this.popEncCert = encPossEntry.popCert;
             popEncPublicKey = encPossEntry.popPublicKey;
+
+            popCerts = popCerts();
+        }
+
+        // Merge the sign cert chain and enc cert chain to a single chain.
+        private X509Certificate[] popCerts() {
+            if (popSignCerts == null || popSignCerts.length == 0
+                    || popEncCerts == null || popEncCerts.length == 0) {
+                return new X509Certificate[0];
+            }
+
+            X509Certificate[] popCerts
+                    = new X509Certificate[popSignCerts.length + 1];
+
+            if (DEF_CERT_LIST_FORMAT == CertListFormat.SIGN_CA_ENC) {
+                System.arraycopy(popSignCerts, 0, popCerts, 0,
+                        popSignCerts.length);
+                popCerts[popCerts.length - 1] = popEncCerts[0];
+            } else {
+                popCerts[0] = popSignCerts[0];
+                popCerts[1] = popEncCerts[0];
+                if (popSignCerts.length > 1) {
+                    System.arraycopy(popSignCerts, 1, popCerts, 2,
+                            popSignCerts.length - 1);
+                }
+            }
+
+            return popCerts;
         }
 
         ECParameterSpec getECParameterSpec() {
@@ -201,6 +255,10 @@ final class TLCPAuthentication implements SSLAuthentication {
     private static SSLPossession createClientPossession(
             ClientHandshakeContext chc, String[] keyTypes) {
         X509ExtendedKeyManager km = chc.sslContext.getX509KeyManager();
+        if (SSLLogger.isOn && SSLLogger.isOn("ssl")) {
+            SSLLogger.finest("X509KeyManager class: " +
+                    km.getClass().getName());
+        }
         for (String keyType : keyTypes) {
             String[] clientAliases = km.getClientAliases(
                         keyType,
@@ -214,29 +272,17 @@ final class TLCPAuthentication implements SSLAuthentication {
                 return null;
             }
 
-            PossessionEntry signPossEntry = null;
-            PossessionEntry encPossEntry = null;
+            List<PossessionEntry> candidates = new ArrayList<>();
             for (String clientAlias : clientAliases) {
                 PossessionEntry bufPossEntry = clientPossEntry(
                         chc, keyType, km, clientAlias);
-                if (bufPossEntry == null) {
-                    continue;
-                }
-
-                if (signPossEntry == null
-                        && PKIXUtils.isSignCert(bufPossEntry.popCert)) {
-                    signPossEntry = bufPossEntry;
-                } else if (PKIXUtils.isEncCert(bufPossEntry.popCert)) {
-                    encPossEntry = bufPossEntry;
-                }
-
-                if (signPossEntry != null && encPossEntry != null) {
-                    break;
+                if (bufPossEntry != null) {
+                    candidates.add(bufPossEntry);
                 }
             }
 
-            TLCPPossession tlcpPossession
-                    = createPossession(signPossEntry, encPossEntry);
+            TLCPPossession tlcpPossession = selectTlcpPossession(
+                    candidates, SSLUtils.getPropTlcpDualCertCompat());
             if (tlcpPossession != null) {
                 return tlcpPossession;
             }
@@ -299,6 +345,10 @@ final class TLCPAuthentication implements SSLAuthentication {
     private static SSLPossession createServerPossession(
             ServerHandshakeContext shc, String[] keyTypes) {
         X509ExtendedKeyManager km = shc.sslContext.getX509KeyManager();
+        if (SSLLogger.isOn && SSLLogger.isOn("ssl")) {
+            SSLLogger.finest("X509KeyManager class: " +
+                    km.getClass().getName());
+        }
         for (String keyType : keyTypes) {
             String[] serverAliases = km.getServerAliases(keyType,
                         shc.peerSupportedAuthorities == null ? null :
@@ -311,15 +361,41 @@ final class TLCPAuthentication implements SSLAuthentication {
                 continue;
             }
 
-            PossessionEntry signPossEntry = null;
-            PossessionEntry encPossEntry = null;
+            List<PossessionEntry> candidates = new ArrayList<>();
             for (String serverAlias : serverAliases) {
                 PossessionEntry bufPossEntry = serverPossEntry(
                         shc, keyType, km, serverAlias);
-                if (bufPossEntry == null) {
-                    continue;
+                if (bufPossEntry != null) {
+                    candidates.add(bufPossEntry);
                 }
+            }
 
+            TLCPPossession tlcpPossession = selectTlcpPossession(
+                    candidates, SSLUtils.getPropTlcpDualCertCompat());
+            if (tlcpPossession != null) {
+                return tlcpPossession;
+            }
+        }
+
+        return null;
+    }
+
+    // Select a TLCP sign/enc possession from the candidate entries.
+    //
+    // In compat mode this keeps the legacy behaviour: the first signing-capable
+    // cert and the first encryption-capable cert (with the sign cert reused as
+    // the enc cert when no separate one is found).
+    //
+    // In strict mode it searches the candidates for a (sign, enc) pair that
+    // satisfies the strict pairing rule (role-exclusive keyUsage, distinct
+    // keys, same identity), so that the producer never emits a pair that the
+    // hardened consumer would reject.
+    private static TLCPPossession selectTlcpPossession(
+            List<PossessionEntry> candidates, boolean compat) {
+        if (compat) {
+            PossessionEntry signPossEntry = null;
+            PossessionEntry encPossEntry = null;
+            for (PossessionEntry bufPossEntry : candidates) {
                 if (signPossEntry == null
                         && PKIXUtils.isSignCert(bufPossEntry.popCert)) {
                     signPossEntry = bufPossEntry;
@@ -332,13 +408,22 @@ final class TLCPAuthentication implements SSLAuthentication {
                 }
             }
 
-            TLCPPossession tlcpPossession
-                    = createPossession(signPossEntry, encPossEntry);
-            if (tlcpPossession != null) {
-                return tlcpPossession;
+            return createPossession(signPossEntry, encPossEntry);
+        }
+
+        for (PossessionEntry signCand : candidates) {
+            for (PossessionEntry encCand : candidates) {
+                if (PKIXUtils.isValidTlcpDualCertPairStrict(
+                        signCand.popCert, encCand.popCert)) {
+                    return createPossession(signCand, encCand);
+                }
             }
         }
 
+        if (SSLLogger.isOn && SSLLogger.isOn("ssl")) {
+            SSLLogger.warning(
+                    "No valid TLCP sign/enc certificate pair selected");
+        }
         return null;
     }
 
@@ -352,12 +437,8 @@ final class TLCPAuthentication implements SSLAuthentication {
             return null;
         }
 
-        // Use sign cert as enc cert if possible
-        if (encPossEntry == null
-                && PKIXUtils.isEncCert(signPossEntry.popCert)) {
-            encPossEntry = signPossEntry;
-        }
-
+        // A single certificate must never serve both roles: a separate enc
+        // certificate is always required (no "sign cert as enc cert" fallback).
         if (encPossEntry == null) {
             if (SSLLogger.isOn && SSLLogger.isOn("ssl")) {
                 SSLLogger.warning("No X.509 enc cert selected");
@@ -432,11 +513,7 @@ final class TLCPAuthentication implements SSLAuthentication {
         ECParameterSpec params =
                 ((ECPublicKey) publicKey).getParams();
         NamedGroup namedGroup = NamedGroup.valueOf(params);
-        if (namedGroup != NamedGroup.CURVESM2  // Only accept curveSM2
-                || (!NamedGroup.isEnabled(hc.sslConfig, namedGroup))
-                || ((hc.clientRequestedNamedGroups != null)
-                        && !hc.clientRequestedNamedGroups.contains(namedGroup))) {
-
+        if (namedGroup != NamedGroup.CURVESM2) { // Only accept curveSM2
             if (SSLLogger.isOn && SSLLogger.isOn("ssl")) {
                 SSLLogger.warning(
                         "Unsupported named group (" + namedGroup +

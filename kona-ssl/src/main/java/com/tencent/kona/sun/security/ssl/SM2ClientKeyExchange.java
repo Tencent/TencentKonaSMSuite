@@ -1,3 +1,28 @@
+/*
+ * Copyright (c) 2022, 2023, Oracle and/or its affiliates. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License version 2 only, as
+ * published by the Free Software Foundation.  Oracle designates this
+ * particular file as subject to the "Classpath" exception as provided
+ * by Oracle in the LICENSE file that accompanied this code.
+ *
+ * This code is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * version 2 for more details (a copy is included in the LICENSE file that
+ * accompanied this code).
+ *
+ * You should have received a copy of the GNU General Public License version
+ * 2 along with this work; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ *
+ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
+ * or visit www.oracle.com if you need additional information or have any
+ * questions.
+ */
+
 package com.tencent.kona.sun.security.ssl;
 
 import java.io.IOException;
@@ -11,6 +36,8 @@ import java.util.Locale;
 import javax.crypto.SecretKey;
 
 import com.tencent.kona.crypto.spec.SM2ParameterSpec;
+import com.tencent.kona.sun.security.ssl.SM2KeyExchange.SM2PremasterSecret;
+import com.tencent.kona.sun.security.ssl.SSLHandshake.HandshakeMessage;
 import com.tencent.kona.sun.security.util.HexDumpEncoder;
 
 /**
@@ -27,13 +54,13 @@ final class SM2ClientKeyExchange {
      * The SM2 ClientKeyExchange handshake message.
      */
     private static final class SM2ClientKeyExchangeMessage
-            extends SSLHandshake.HandshakeMessage {
+            extends HandshakeMessage {
 
         final int protocolVersion;
         final byte[] encrypted;
 
         SM2ClientKeyExchangeMessage(HandshakeContext context,
-                                    SM2KeyExchange.SM2PremasterSecret premaster, PublicKey publicKey)
+                SM2PremasterSecret premaster, PublicKey publicKey)
                 throws GeneralSecurityException {
             super(context);
             this.protocolVersion = context.clientHelloVersion;
@@ -103,7 +130,7 @@ final class SM2ClientKeyExchange {
 
         @Override
         public byte[] produce(ConnectionContext context,
-                SSLHandshake.HandshakeMessage message) throws IOException {
+                HandshakeMessage message) throws IOException {
             // This happens in client side only.
             ClientHandshakeContext chc = (ClientHandshakeContext)context;
 
@@ -128,10 +155,10 @@ final class SM2ClientKeyExchange {
                     "Not SM2 public key for client key exchange");
             }
 
-            SM2KeyExchange.SM2PremasterSecret premaster;
+            SM2PremasterSecret premaster;
             SM2ClientKeyExchangeMessage ckem;
             try {
-                premaster = SM2KeyExchange.SM2PremasterSecret.createPremasterSecret(chc);
+                premaster = SM2PremasterSecret.createPremasterSecret(chc);
                 chc.handshakePossessions.add(premaster);
                 ckem = new SM2ClientKeyExchangeMessage(
                         chc, premaster, publicKey);
@@ -223,10 +250,10 @@ final class SM2ClientKeyExchange {
             }
 
             // create the credentials
-            SM2KeyExchange.SM2PremasterSecret premaster;
+            SM2PremasterSecret premaster;
             try {
                 premaster =
-                    SM2KeyExchange.SM2PremasterSecret.decode(shc, privateKey, ckem.encrypted);
+                    SM2PremasterSecret.decode(shc, privateKey, ckem.encrypted);
                 shc.handshakeCredentials.add(premaster);
             } catch (GeneralSecurityException gse) {
                 throw shc.conContext.fatal(Alert.ILLEGAL_PARAMETER,

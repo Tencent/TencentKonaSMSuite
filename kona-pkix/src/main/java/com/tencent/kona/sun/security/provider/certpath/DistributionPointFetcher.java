@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2002, 2022, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2002, 2025, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -55,9 +55,7 @@ import com.tencent.kona.sun.security.util.Debug;
 
 /**
  * Class to obtain CRLs via the CRLDistributionPoints extension.
- * Note that the functionality of this class must be explicitly enabled
- * via a system property, see the USE_CRLDP variable below.
- *
+ * <p>
  * This class uses the URICertStore class to fetch CRLs. The URICertStore
  * class also implements CRL caching: see the class description for more
  * information.
@@ -83,16 +81,16 @@ public class DistributionPointFetcher {
      * an X509CRLSelector with certificateChecking set.
      */
     public static Collection<X509CRL> getCRLs(X509CRLSelector selector,
-                                              boolean signFlag,
-                                              PublicKey prevKey,
-                                              X509Certificate prevCert,
-                                              String provider,
-                                              List<CertStore> certStores,
-                                              boolean[] reasonsMask,
-                                              Set<TrustAnchor> trustAnchors,
-                                              Date validity,
-                                              String variant,
-                                              TrustAnchor anchor)
+            boolean signFlag,
+            PublicKey prevKey,
+            X509Certificate prevCert,
+            String provider,
+            List<CertStore> certStores,
+            boolean[] reasonsMask,
+            Set<TrustAnchor> trustAnchors,
+            Date validity,
+            String variant,
+            TrustAnchor anchor)
             throws CertStoreException
     {
         X509Certificate cert = selector.getCertificateChecking();
@@ -113,16 +111,28 @@ public class DistributionPointFetcher {
                 }
                 return Collections.emptySet();
             }
-            List<DistributionPoint> points =
-                    ext.getDistributionPoints();
+            List<DistributionPoint> points = ext.getDistributionPoints();
             Set<X509CRL> results = new HashSet<>();
+            CertStoreException savedCSE = null;
             for (Iterator<DistributionPoint> t = points.iterator();
                  t.hasNext() && !Arrays.equals(reasonsMask, ALL_REASONS); ) {
-                DistributionPoint point = t.next();
-                Collection<X509CRL> crls = getCRLs(selector, certImpl,
+                try {
+                    DistributionPoint point = t.next();
+                    Collection<X509CRL> crls = getCRLs(selector, certImpl,
                         point, reasonsMask, signFlag, prevKey, prevCert, provider,
                         certStores, trustAnchors, validity, variant, anchor);
-                results.addAll(crls);
+                    results.addAll(crls);
+                } catch (CertStoreException cse) {
+                    if (savedCSE == null) {
+                        savedCSE = cse;
+                    } else {
+                        savedCSE.addSuppressed(cse);
+                    }
+                }
+            }
+            // only throw CertStoreException if no CRLs are retrieved
+            if (results.isEmpty() && savedCSE != null) {
+                throw savedCSE;
             }
             if (debug != null) {
                 debug.println("Returning " + results.size() + " CRLs");
@@ -143,11 +153,11 @@ public class DistributionPointFetcher {
      *         exception then the one from the last GeneralName is thrown.
      */
     private static Collection<X509CRL> getCRLs(X509CRLSelector selector,
-                                               X509CertImpl certImpl, DistributionPoint point, boolean[] reasonsMask,
-                                               boolean signFlag, PublicKey prevKey, X509Certificate prevCert,
-                                               String provider, List<CertStore> certStores,
-                                               Set<TrustAnchor> trustAnchors, Date validity, String variant,
-                                               TrustAnchor anchor)
+            X509CertImpl certImpl, DistributionPoint point, boolean[] reasonsMask,
+            boolean signFlag, PublicKey prevKey, X509Certificate prevCert,
+            String provider, List<CertStore> certStores,
+            Set<TrustAnchor> trustAnchors, Date validity, String variant,
+            TrustAnchor anchor)
             throws CertStoreException {
 
         // check for full name
@@ -194,7 +204,11 @@ public class DistributionPointFetcher {
                     }
                 }
             } catch (CertStoreException cse) {
-                savedCSE = cse;
+                if (savedCSE == null) {
+                    savedCSE = cse;
+                } else {
+                    savedCSE.addSuppressed(cse);
+                }
             }
         }
         // only throw CertStoreException if no CRLs are retrieved
@@ -262,8 +276,8 @@ public class DistributionPointFetcher {
      *         exception then the one from the last CertStore is thrown.
      */
     private static Collection<X509CRL> getCRLs(X500Name name,
-                                               X500Principal certIssuer,
-                                               List<CertStore> certStores)
+            X500Principal certIssuer,
+            List<CertStore> certStores)
             throws CertStoreException
     {
         if (debug != null) {
@@ -317,16 +331,16 @@ public class DistributionPointFetcher {
      * @return true if ok, false if not
      */
     static boolean verifyCRL(X509CertImpl certImpl, DistributionPoint point,
-                             X509CRL crl, boolean[] reasonsMask, boolean signFlag,
-                             PublicKey prevKey, X509Certificate prevCert, String provider,
-                             Set<TrustAnchor> trustAnchors, List<CertStore> certStores,
-                             Date validity, String variant, TrustAnchor anchor)
+            X509CRL crl, boolean[] reasonsMask, boolean signFlag,
+            PublicKey prevKey, X509Certificate prevCert, String provider,
+            Set<TrustAnchor> trustAnchors, List<CertStore> certStores,
+            Date validity, String variant, TrustAnchor anchor)
             throws CRLException, IOException {
 
         if (debug != null) {
             debug.println("DistributionPointFetcher.verifyCRL: " +
                     "checking revocation status for" +
-                    "\n  SN: " + Debug.toHexString(certImpl.getSerialNumber()) +
+                    "\n SN: " + Debug.toString(certImpl.getSerialNumber()) +
                     "\n  Subject: " + certImpl.getSubjectX500Principal() +
                     "\n  Issuer: " + certImpl.getIssuerX500Principal());
         }
@@ -732,7 +746,7 @@ public class DistributionPointFetcher {
      * @param provider the name of the signature provider
      */
     private static boolean issues(X509CertImpl cert, X509CRLImpl crl,
-                                  String provider) throws IOException
+            String provider) throws IOException
     {
         boolean matched;
 

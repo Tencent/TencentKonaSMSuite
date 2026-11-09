@@ -1,51 +1,184 @@
+/*
+ * Copyright (C) 2022, 2023, Tencent. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation. Tencent designates
+ * this particular file as subject to the "Classpath" exception as provided
+ * in the LICENSE file that accompanied this code.
+ *
+ * This code is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License version 2 for more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program; if not, write to the Free Software Foundation, Inc.,
+ * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
 package com.tencent.kona.crypto.spec;
 
-import com.tencent.kona.crypto.provider.SM2PrivateKey;
-import com.tencent.kona.crypto.provider.SM2PublicKey;
+import com.tencent.kona.crypto.CryptoUtils;
 
+import java.math.BigInteger;
 import java.security.interfaces.ECPrivateKey;
 import java.security.interfaces.ECPublicKey;
 import java.security.spec.AlgorithmParameterSpec;
+import java.util.Objects;
 
-import static com.tencent.kona.crypto.util.Constants.defaultId;
+import static com.tencent.kona.crypto.spec.SM2ParameterSpec.ORDER;
+import static java.math.BigInteger.ZERO;
 
 /**
- * The parameters for SM2 key agreement.
+ * The parameters used by SM2 key agreement.
  */
-public class SM2KeyAgreementParamSpec implements AlgorithmParameterSpec {
+public final class SM2KeyAgreementParamSpec implements AlgorithmParameterSpec {
 
-    public final byte[] id;
-    public final SM2PrivateKey privateKey;
-    public final SM2PublicKey publicKey;
+    // The default ID 1234567812345678
+    private static final byte[] DEFAULT_ID = new byte[] {
+            49, 50, 51, 52, 53, 54, 55, 56,
+            49, 50, 51, 52, 53, 54, 55, 56};
 
-    public final byte[] peerId;
-    public final SM2PublicKey peerPublicKey;
+    private final byte[] id;
+    private final ECPrivateKey privateKey;
+    private final ECPublicKey publicKey;
 
-    public final boolean isInitiator;
+    private final byte[] peerId;
+    private final ECPublicKey peerPublicKey;
+
+    private final boolean isInitiator;
 
     // The length in bytes.
-    public final int sharedKeyLength;
+    private final int sharedKeyLength;
 
+    /**
+     * Create a new {@code SM2KeyAgreementParamSpec}.
+     *
+     * @param id the ID.
+     * @param privateKey the private key.
+     * @param publicKey the public key.
+     * @param peerId the peer's ID.
+     * @param peerPublicKey the peer's public key.
+     * @param isInitiator true indicates it initiates the key exchanging;
+     *                    false indicates peer initiates the key exchange.
+     * @param sharedKeyLength the length of the shared key.
+     *
+     * @exception NullPointerException any parameter is null.
+     */
     public SM2KeyAgreementParamSpec(
             byte[] id, ECPrivateKey privateKey, ECPublicKey publicKey,
             byte[] peerId, ECPublicKey peerPublicKey,
             boolean isInitiator, int sharedKeyLength) {
-        this.id = id;
-        this.privateKey = new SM2PrivateKey(privateKey);
-        this.publicKey = new SM2PublicKey(publicKey);
+        Objects.requireNonNull(id, "id must not null");
+        Objects.requireNonNull(privateKey, "privateKey must not null");
+        Objects.requireNonNull(publicKey, "publicKey must not null");
+        Objects.requireNonNull(peerId, "peerId must not null");
+        Objects.requireNonNull(peerPublicKey, "peerPublicKey must not null");
 
-        this.peerId = peerId;
-        this.peerPublicKey = new SM2PublicKey(peerPublicKey);
+        CryptoUtils.checkId(id);
+        CryptoUtils.checkId(peerId);
+
+        BigInteger s = privateKey.getS();
+        if (s.compareTo(ZERO) <= 0 || s.compareTo(ORDER) >= 0) {
+            throw new IllegalArgumentException("The private key must be " +
+                    "within the range [1, n - 1]");
+        }
+
+        this.id = id.clone();
+        this.privateKey = privateKey;
+        this.publicKey = publicKey;
+
+        this.peerId = peerId.clone();
+        this.peerPublicKey = peerPublicKey;
 
         this.isInitiator = isInitiator;
         this.sharedKeyLength = sharedKeyLength;
     }
 
+    /**
+     * Create a new {@code SM2KeyAgreementParamSpec}.
+     * It just uses the default ID, exactly {@code 1234567812345678}.
+     *
+     * @param privateKey the private key.
+     * @param publicKey the public key.
+     * @param peerPublicKey the peer's public key.
+     * @param isInitiator true indicates it initiates the key exchanging;
+     *                    false indicates peer initiates the key exchange.
+     * @param sharedKeyLength the length of the shared key.
+     *
+     * @exception NullPointerException any parameter is null.
+     */
     public SM2KeyAgreementParamSpec(
             ECPrivateKey privateKey, ECPublicKey publicKey,
             ECPublicKey peerPublicKey,
             boolean isInitiator, int sharedKeyLength) {
-        this(defaultId(), privateKey, publicKey,
-                defaultId(), peerPublicKey, isInitiator, sharedKeyLength);
+        this(DEFAULT_ID, privateKey, publicKey,
+             DEFAULT_ID, peerPublicKey, isInitiator, sharedKeyLength);
+    }
+
+    /**
+     * Returns the ID.
+     *
+     * @return the ID.
+     */
+    public byte[] id() {
+        return id.clone();
+    }
+
+    /**
+     * Returns the private key.
+     *
+     * @return the private key.
+     */
+    public ECPrivateKey privateKey() {
+        return privateKey;
+    }
+
+    /**
+     * Returns the public key.
+     *
+     * @return the public key.
+     */
+    public ECPublicKey publicKey() {
+        return publicKey;
+    }
+
+    /**
+     * Returns the peer's ID.
+     *
+     * @return the peer's ID.
+     */
+    public byte[] peerId() {
+        return peerId.clone();
+    }
+
+    /**
+     * Returns the peer's public key.
+     *
+     * @return the peer's public key.
+     */
+    public ECPublicKey peerPublicKey() {
+        return peerPublicKey;
+    }
+
+    /**
+     * Indicates if it is initiator.
+     *
+     * @return true indicates it initiates the key exchanging;
+     *         false indicates peer initiates the key exchange.
+     */
+    public boolean isInitiator() {
+        return isInitiator;
+    }
+
+    /**
+     * Returns the length of the shared key.
+     *
+     * @return the length of the shared key.
+     */
+    public int sharedKeyLength() {
+        return sharedKeyLength;
     }
 }

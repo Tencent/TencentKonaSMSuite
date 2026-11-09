@@ -35,9 +35,9 @@ import javax.crypto.SecretKey;
 
 import com.tencent.kona.crypto.CryptoInsts;
 import com.tencent.kona.sun.security.internal.spec.TlsMasterSecretParameterSpec;
+import com.tencent.kona.sun.security.ssl.CipherSuite.HashAlg;
 
 enum SSLMasterKeyDerivation implements SSLKeyDerivationGenerator {
-    TLCP11      ("kdf_tlcp11"),
     SSL30       ("kdf_ssl30"),
     TLS10       ("kdf_tls10"),
     TLS12       ("kdf_tls12");
@@ -50,14 +50,13 @@ enum SSLMasterKeyDerivation implements SSLKeyDerivationGenerator {
 
     static SSLMasterKeyDerivation valueOf(ProtocolVersion protocolVersion) {
         switch (protocolVersion) {
-            case TLCP11:
-                return SSLMasterKeyDerivation.TLCP11;
             case SSL30:
                 return SSLMasterKeyDerivation.SSL30;
             case TLS10:
             case TLS11:
             case DTLS10:
                 return SSLMasterKeyDerivation.TLS10;
+            case TLCP11:
             case TLS12:
             case DTLS12:
                 return SSLMasterKeyDerivation.TLS12;
@@ -95,7 +94,7 @@ enum SSLMasterKeyDerivation implements SSLKeyDerivationGenerator {
 
             // What algs/params do we need to use?
             String masterAlg;
-            CipherSuite.HashAlg hashAlg;
+            HashAlg hashAlg;
 
             byte majorVersion = protocolVersion.major;
             byte minorVersion = protocolVersion.minor;
@@ -106,7 +105,7 @@ enum SSLMasterKeyDerivation implements SSLKeyDerivationGenerator {
                     minorVersion = ProtocolVersion.TLS11.minor;
 
                     masterAlg = "SunTlsMasterSecret";
-                    hashAlg = CipherSuite.HashAlg.H_NONE;
+                    hashAlg = HashAlg.H_NONE;
                 } else {    // DTLS 1.2
                     majorVersion = ProtocolVersion.TLS12.major;
                     minorVersion = ProtocolVersion.TLS12.minor;
@@ -115,15 +114,13 @@ enum SSLMasterKeyDerivation implements SSLKeyDerivationGenerator {
                     hashAlg = cipherSuite.hashAlg;
                 }
             } else {
-                if (protocolVersion.isTLCP11()) {
-                    masterAlg = "TlcpMasterSecret";
-                    hashAlg = CipherSuite.HashAlg.H_SM3;
-                } else if (protocolVersion.id >= ProtocolVersion.TLS12.id) {
+                if (protocolVersion.id >= ProtocolVersion.TLS12.id
+                        || protocolVersion.isTLCP11()) {
                     masterAlg = "SunTls12MasterSecret";
                     hashAlg = cipherSuite.hashAlg;
                 } else {
                     masterAlg = "SunTlsMasterSecret";
-                    hashAlg = CipherSuite.HashAlg.H_NONE;
+                    hashAlg = HashAlg.H_NONE;
                 }
             }
 

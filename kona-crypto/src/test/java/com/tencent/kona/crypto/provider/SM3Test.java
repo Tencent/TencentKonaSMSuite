@@ -1,3 +1,22 @@
+/*
+ * Copyright (C) 2022, 2026, Tencent. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License version 2 only, as
+ * published by the Free Software Foundation.
+ *
+ * This code is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * version 2 for more details (a copy is included in the LICENSE file that
+ * accompanied this code).
+ *
+ * You should have received a copy of the GNU General Public License version
+ * 2 along with this work; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
 package com.tencent.kona.crypto.provider;
 
 import com.tencent.kona.crypto.TestUtils;
@@ -6,6 +25,8 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.nio.ByteBuffer;
+import java.security.DigestException;
 import java.security.MessageDigest;
 import java.util.Random;
 
@@ -33,13 +54,19 @@ public class SM3Test {
 
     @Test
     public void testKAT() throws Exception {
-        checkDigest(MESSAGE_SHORT, DIGEST_SHORT);
-        checkDigest(MESSAGE_LONG, DIGEST_LONG);
+        checkDigest("SM3", MESSAGE_SHORT, DIGEST_SHORT);
+        checkDigest("SM3", MESSAGE_LONG, DIGEST_LONG);
     }
 
-    private static void checkDigest(byte[] message, byte[] expectedDigest)
-            throws Exception {
-        MessageDigest md = MessageDigest.getInstance("SM3", PROVIDER);
+    @Test
+    public void testAlias() throws Exception {
+        checkDigest("OID.1.2.156.10197.1.401", MESSAGE_SHORT, DIGEST_SHORT);
+        checkDigest("OID.1.2.156.10197.1.401", MESSAGE_LONG, DIGEST_LONG);
+    }
+
+    private static void checkDigest(String name, byte[] message,
+            byte[] expectedDigest) throws Exception {
+        MessageDigest md = MessageDigest.getInstance(name, PROVIDER);
         byte[] digest = md.digest(message);
         Assertions.assertArrayEquals(expectedDigest, digest);
     }
@@ -76,10 +103,95 @@ public class SM3Test {
     }
 
     @Test
+    public void testOutputBuf() throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SM3", PROVIDER);
+        md.update(MESSAGE_SHORT);
+        byte[] out = new byte[Constants.SM3_DIGEST_LEN];
+        int length = md.digest(out, 0, out.length);
+
+        Assertions.assertEquals(Constants.SM3_DIGEST_LEN, length);
+        Assertions.assertArrayEquals(DIGEST_SHORT, out);
+    }
+
+    @Test
+    public void testNullBytes() throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SM3", PROVIDER);
+        Assertions.assertThrows(
+                NullPointerException.class,
+                () -> md.update((byte[]) null));
+    }
+
+    @Test
+    public void testByteBuffer() throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SM3", PROVIDER);
+        md.update(ByteBuffer.wrap(MESSAGE_SHORT));
+        byte[] digest = md.digest();
+        Assertions.assertArrayEquals(DIGEST_SHORT, digest);
+    }
+
+    @Test
+    public void testNullByteBuffer() throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SM3", PROVIDER);
+        Assertions.assertThrows(
+                NullPointerException.class,
+                () -> md.update((ByteBuffer) null));
+    }
+
+    @Test
+    public void testEmptyInput() throws Exception {
+        MessageDigest md1 = MessageDigest.getInstance("SM3", PROVIDER);
+        md1.update(new byte[0]);
+        byte[] digest1 = md1.digest();
+
+        MessageDigest md2 = MessageDigest.getInstance("SM3", PROVIDER);
+        md2.update(ByteBuffer.wrap(new byte[0]));
+        byte[] digest2 = md2.digest();
+
+        Assertions.assertArrayEquals(digest1, digest2);
+    }
+
+    @Test
+    public void testNoInput() throws Exception {
+        MessageDigest md1 = MessageDigest.getInstance("SM3", PROVIDER);
+        byte[] digest1 = md1.digest();
+
+        MessageDigest md2 = MessageDigest.getInstance("SM3", PROVIDER);
+        md2.update(new byte[0]);
+        byte[] digest2 = md2.digest();
+
+        Assertions.assertArrayEquals(digest1, digest2);
+    }
+
+    @Test
     public void testBigData() throws Exception {
         MessageDigest md = MessageDigest.getInstance("SM3", PROVIDER);
         byte[] digest = md.digest(TestUtils.dataMB(10));
         Assertions.assertEquals(Constants.SM3_DIGEST_LEN, digest.length);
+    }
+
+    @Test
+    public void testBigByteBuffer() throws Exception {
+        byte[] data = TestUtils.dataMB(10);
+
+        MessageDigest md = MessageDigest.getInstance("SM3", PROVIDER);
+        byte[] digest = md.digest(data);
+
+        MessageDigest mdBuffer = MessageDigest.getInstance("SM3", PROVIDER);
+        mdBuffer.update(ByteBuffer.wrap(data));
+        byte[] digestBuffer = mdBuffer.digest();
+
+        Assertions.assertArrayEquals(digest, digestBuffer);
+    }
+
+    @Test
+    public void testReuse() throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SM3", PROVIDER);
+
+        byte[] digestShort = md.digest(MESSAGE_SHORT);
+        Assertions.assertArrayEquals(DIGEST_SHORT, digestShort);
+
+        byte[] digestLong = md.digest(MESSAGE_LONG);
+        Assertions.assertArrayEquals(DIGEST_LONG, digestLong);
     }
 
     @Test
@@ -113,21 +225,44 @@ public class SM3Test {
     }
 
     @Test
-    public void testOutOfBounds() throws Exception {
-        outOfBounds(16, 0, 32);
-        outOfBounds(7, 0, 32);
-        outOfBounds(16, -8, 16);
-//        outOfBounds(16, 8, -8);
-        outOfBounds(16, Integer.MAX_VALUE, 8);
+    public void testOutOfBoundsOnUpdate() throws Exception {
+        outOfBoundsOnUpdate(16, 0, 32);
+        outOfBoundsOnUpdate(7, 0, 32);
+        outOfBoundsOnUpdate(16, -8, 16);
+        outOfBoundsOnUpdate(16, 8, -8);
+        outOfBoundsOnUpdate(16, Integer.MAX_VALUE, 8);
     }
 
-    private static void outOfBounds(int arrayLen, int ofs, int len) throws Exception {
+    private static void outOfBoundsOnUpdate(int inputSize, int ofs, int len)
+            throws Exception {
         MessageDigest md = MessageDigest.getInstance("SM3", PROVIDER);
 
         try {
-            md.update(new byte[arrayLen], ofs, len);
+            md.update(new byte[inputSize], ofs, len);
             throw new Exception("invalid call succeeded");
-        } catch (RuntimeException e) {
+        } catch (ArrayIndexOutOfBoundsException | IllegalArgumentException e) {
+            System.out.println("Expected: " + e);
+        }
+    }
+
+    @Test
+    public void testOutOfBoundsOnOutBuf() throws Exception {
+        outOfBoundsOnOutBuf(16, 0, 32);
+        outOfBoundsOnOutBuf(32, 0, 31);
+        outOfBoundsOnOutBuf(32, -1, 32);
+        outOfBoundsOnOutBuf(32, Integer.MAX_VALUE, 32);
+    }
+
+    private static void outOfBoundsOnOutBuf(int outSize, int ofs, int len)
+            throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SM3", PROVIDER);
+        md.update(MESSAGE_SHORT);
+
+        try {
+            md.digest(new byte[outSize], ofs, len);
+            throw new Exception("invalid call succeeded");
+        } catch (IllegalArgumentException | DigestException
+                 | ArrayIndexOutOfBoundsException e) {
             System.out.println("Expected: " + e);
         }
     }
@@ -161,6 +296,35 @@ public class SM3Test {
                     Assertions.assertArrayEquals(digest, offsetDigest);
                 }
             }
+        }
+    }
+
+    @Test
+    public void testClone() throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SM3", PROVIDER);
+        md.update(MESSAGE_LONG, 0, MESSAGE_LONG.length / 3);
+        md.update(MESSAGE_LONG[MESSAGE_LONG.length / 3]);
+
+        MessageDigest clone = (MessageDigest) md.clone();
+        clone.update(MESSAGE_LONG, MESSAGE_LONG.length / 3 + 1,
+                MESSAGE_LONG.length - MESSAGE_LONG.length / 3 - 2);
+        clone.update(MESSAGE_LONG[MESSAGE_LONG.length - 1]);
+        byte[] digest = clone.digest();
+
+        Assertions.assertArrayEquals(DIGEST_LONG, digest);
+    }
+
+    // Each clone allocates its own (native) context. The cloned context must
+    // be tracked for cleanup, otherwise it leaks. This exercises that path
+    // repeatedly to make sure cloning stays correct and stable.
+    @Test
+    public void testRepeatedClone() throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SM3", PROVIDER);
+
+        for (int i = 0; i < 10000; i++) {
+            MessageDigest clone = (MessageDigest) md.clone();
+            byte[] digest = clone.digest(MESSAGE_SHORT);
+            Assertions.assertArrayEquals(DIGEST_SHORT, digest);
         }
     }
 }

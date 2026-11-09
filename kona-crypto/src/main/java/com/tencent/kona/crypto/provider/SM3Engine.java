@@ -1,3 +1,23 @@
+/*
+ * Copyright (C) 2022, 2024, Tencent. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation. Tencent designates
+ * this particular file as subject to the "Classpath" exception as provided
+ * in the LICENSE file that accompanied this code.
+ *
+ * This code is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License version 2 for more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program; if not, write to the Free Software Foundation, Inc.,
+ * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
 package com.tencent.kona.crypto.provider;
 
 import static com.tencent.kona.crypto.CryptoUtils.circularLeftShift;
@@ -7,7 +27,7 @@ import static com.tencent.kona.crypto.util.Constants.SM3_DIGEST_LEN;
 /**
  * SM3 engine in compliance with China's GB/T 32905-2016.
  */
-public final class SM3Engine {
+public final class SM3Engine implements Cloneable {
 
     // The initial value
     private static final int[] IV = {
@@ -57,14 +77,14 @@ public final class SM3Engine {
     private int[] v;
 
     // W0..W67
-    private final int[] w = new int[68];
+    private int[] w = new int[68];
 
     // A word is 4-bytes or 1-integer.
-    private final byte[] word = new byte[4];
+    private byte[] word = new byte[4];
     private int wordOffset;
 
     // A message block is 512-bits or 16-integers.
-    private final int[] block = new int[SM3_BLOCK_INT_SIZE];
+    private int[] block = new int[SM3_BLOCK_INT_SIZE];
     private int blockOffset;
 
     private long countOfBytes;
@@ -84,7 +104,8 @@ public final class SM3Engine {
         word[wordOffset++] = message;
 
         if (wordOffset >= word.length) {
-            processWord();
+            processWord(word, 0);
+            wordOffset = 0;
         }
 
         countOfBytes++;
@@ -102,7 +123,8 @@ public final class SM3Engine {
             while (consumed < length) {
                 word[wordOffset++] = message[offset + consumed++];
                 if (wordOffset >= word.length) {
-                    processWord();
+                    processWord(word, 0);
+                    wordOffset = 0;
                     break;
                 }
             }
@@ -110,12 +132,8 @@ public final class SM3Engine {
 
         // Process one word in each iteration
         while (consumed < length - 3) {
-            word[0] = message[offset + consumed++];
-            word[1] = message[offset + consumed++];
-            word[2] = message[offset + consumed++];
-            word[3] = message[offset + consumed++];
-
-            processWord();
+            processWord(message, offset + consumed);
+            consumed += 4;
         }
 
         // Process the remainder bytes if any
@@ -148,13 +166,12 @@ public final class SM3Engine {
         return digest;
     }
 
-    private void processWord() {
+    private void processWord(byte[] word, int offset) {
         block[blockOffset]
-                = ((word[0] & 0xFF) << 24)
-                | ((word[1] & 0xFF) << 16)
-                | ((word[2] & 0xFF) << 8)
-                | ((word[3] & 0xFF));
-        wordOffset = 0;
+                = ((word[offset] & 0xFF) << 24)
+                | ((word[offset + 1] & 0xFF) << 16)
+                | ((word[offset + 2] & 0xFF) << 8)
+                | ((word[offset + 3] & 0xFF));
         blockOffset++;
 
         if (blockOffset >= SM3_BLOCK_INT_SIZE) {
@@ -257,6 +274,15 @@ public final class SM3Engine {
         v[5] ^= f;
         v[6] ^= g;
         v[7] ^= h;
+    }
+
+    public SM3Engine clone() throws CloneNotSupportedException {
+        SM3Engine clone = (SM3Engine) super.clone();
+        clone.v = v.clone();
+        clone.w = w.clone();
+        clone.word = word.clone();
+        clone.block = block.clone();
+        return clone;
     }
 
     /* ***** Boolean functions ***** */

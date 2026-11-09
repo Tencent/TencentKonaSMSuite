@@ -1,9 +1,28 @@
+/*
+ * Copyright (C) 2023, Tencent. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License version 2 only, as
+ * published by the Free Software Foundation.
+ *
+ * This code is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * version 2 for more details (a copy is included in the LICENSE file that
+ * accompanied this code).
+ *
+ * You should have received a copy of the GNU General Public License version
+ * 2 along with this work; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
 package com.tencent.kona.pkix.tool;
 
-import com.tencent.kona.pkix.PKIXInsts;
 import com.tencent.kona.pkix.TestUtils;
-import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.io.FileInputStream;
@@ -14,14 +33,27 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.security.KeyStore;
 
+/**
+ * The tests for KeyStoreTool.
+ */
 public class KeyStoreToolTest {
 
-    private static final String TRUST_STORE_P12 = "truststore.p12";
-    private static final String TRUST_STORE_JKS = "truststore.jks";
-    private static final String KEY_STORE_P12 = "keystore.p12";
-    private static final String KEY_STORE_JKS = "keystore.jks";
-    private static final String STORE_P12 = "store.p12";
-    private static final String STORE_JKS = "store.jks";
+    private static final Path BASE_DIR = Paths.get("build", "KeyStoreToolTest");
+
+    private static final Path TRUST_STORE = path("truststore.ks");
+    private static final Path KEY_STORE = path("keystore.ks");
+    private static final Path STORE = path("store.ks");
+
+    @BeforeEach
+    public void prepare() throws IOException {
+        TestUtils.deleteDirIfExists(BASE_DIR);
+        Files.createDirectory(BASE_DIR);
+    }
+
+    @AfterEach
+    public void clean() throws IOException {
+        TestUtils.deleteDirIfExists(BASE_DIR);
+    }
 
     @Test
     public void testParseKeyEntryParams() {
@@ -38,10 +70,11 @@ public class KeyStoreToolTest {
         Assertions.assertEquals("server", keyEntryArguments.alias[0]);
         Assertions.assertEquals("EC", keyEntryArguments.keyAlgo);
         Assertions.assertEquals("/path/to/key.pem", keyEntryArguments.key);
-        Assertions.assertEquals("keyPassword", keyEntryArguments.keyPasswd);
+        Assertions.assertArrayEquals("keyPassword".toCharArray(), keyEntryArguments.keyPasswd);
         Assertions.assertEquals("/path/to/certchain.pem", keyEntryArguments.certs);
         Assertions.assertEquals("/path/to/keystore.p12", keyEntryArguments.store);
-        Assertions.assertEquals("KeystorePassword", keyEntryArguments.storePasswd);
+        Assertions.assertArrayEquals("KeystorePassword".toCharArray(),
+                keyEntryArguments.storePasswd);
     }
 
     @Test
@@ -57,25 +90,25 @@ public class KeyStoreToolTest {
                 trustEntryArgs.alias);
         Assertions.assertEquals("/path/to/trustcerts.pem", trustEntryArgs.certs);
         Assertions.assertEquals("/path/to/truststore.p12", trustEntryArgs.store);
-        Assertions.assertEquals("TruststorePassword", trustEntryArgs.storePasswd);
+        Assertions.assertArrayEquals("TruststorePassword".toCharArray(),
+                trustEntryArgs.storePasswd);
     }
 
     @Test
     public void testCreatePKCS12TrustStore() throws Exception {
-        testCreateTrustStore("PKCS12", TRUST_STORE_P12, "truststorepass");
+        testCreateTrustStore("PKCS12", TRUST_STORE, "truststorepass");
     }
 
     @Test
     public void testCreateJKSTrustStore() throws Exception {
-        testCreateTrustStore("JKS", TRUST_STORE_JKS, "truststorepass");
+        testCreateTrustStore("JKS", TRUST_STORE, "truststorepass");
     }
 
-    private void testCreateTrustStore(String type, String storeFilePath,
+    private void testCreateTrustStore(String type, Path storePath,
             String storePasswd) throws Exception {
         String tlcpCAAlias = "tlcp-ca";
         String rsaCAAlias = "rsa-ca";
         String trustCertsPath = TestUtils.resFilePath("tool/trust_certs.pem").toString();
-        Path storePath = Paths.get(storeFilePath).toAbsolutePath();
 
         String[] args = new String[] {
                 "-type", type,
@@ -86,7 +119,7 @@ public class KeyStoreToolTest {
         KeyStoreTool.main(args);
         Assertions.assertTrue(Files.exists(storePath));
 
-        KeyStore trustStore = PKIXInsts.getKeyStore(type);
+        KeyStore trustStore = KeyStore.getInstance(type, "KonaPKIX");
         try (InputStream in = new FileInputStream(storePath.toString())) {
             trustStore.load(in, storePasswd.toCharArray());
         }
@@ -97,15 +130,15 @@ public class KeyStoreToolTest {
 
     @Test
     public void testCreatePKCS12KeyStore() throws Exception {
-        testCreateKeyStore("PKCS12", KEY_STORE_P12, "keystorepass");
+        testCreateKeyStore("PKCS12", KEY_STORE, "keystorepass");
     }
 
     @Test
     public void testCreateJKSKeyStore() throws Exception {
-        testCreateKeyStore("JKS", KEY_STORE_JKS, "keystorepass");
+        testCreateKeyStore("JKS", KEY_STORE, "keystorepass");
     }
 
-    private void testCreateKeyStore(String type, String storeFilePath,
+    private void testCreateKeyStore(String type, Path storePath,
             String storePasswd) throws Exception {
         String signAlias = "sign";
         String signKeyPath = TestUtils.resFilePath("tool/sign_key.pem").toString();
@@ -115,13 +148,11 @@ public class KeyStoreToolTest {
         String encKeyPath = TestUtils.resFilePath("tool/enc_key.pem").toString();
         String encCertChainPath = TestUtils.resFilePath("tool/enc_cert_chain.pem").toString();
 
-        Path storePath = Paths.get(storeFilePath).toAbsolutePath();
-
         String[] signArgs = new String[] {
                 "-type", type,
                 "-alias", signAlias,
                 "-keyAlgo", "EC",
-                "-key", signKeyPath,
+                "-key", signKeyPath, // This private key is not encrypted
                 "-keyPasswd", "signkeypass",
                 "-certs", signCertChainPath,
                 "-store", storePath.toString(),
@@ -134,14 +165,14 @@ public class KeyStoreToolTest {
                 "-type", type,
                 "-alias", encAlias,
                 "-keyAlgo", "EC",
-                "-key", encKeyPath,
+                "-key", encKeyPath, // This private key is encrypted
                 "-keyPasswd", "enckeypass",
                 "-certs", encCertChainPath,
                 "-store", storePath.toString(),
                 "-storePasswd", storePasswd };
         KeyStoreTool.main(encArgs);
 
-        KeyStore trustStore = PKIXInsts.getKeyStore(type);
+        KeyStore trustStore = KeyStore.getInstance(type, "KonaPKIX");
         try (InputStream in = new FileInputStream(storePath.toString())) {
             trustStore.load(in, storePasswd.toCharArray());
         }
@@ -151,28 +182,22 @@ public class KeyStoreToolTest {
 
     @Test
     public void testCreatePKCS12TrustAndKeyStore() throws Exception {
-        testCreateTrustAndKeyStore("PKCS12", STORE_P12);
+        testCreateTrustAndKeyStore("PKCS12", STORE);
     }
 
     @Test
     public void testCreateJKSTrustAndKeyStore() throws Exception {
-        testCreateTrustAndKeyStore("JKS", STORE_JKS);
+        testCreateTrustAndKeyStore("JKS", STORE);
     }
 
-    private void testCreateTrustAndKeyStore(String type, String storeFile)
+    private void testCreateTrustAndKeyStore(String type, Path storePath)
             throws Exception {
         String storePasswd = "storepass";
-        testCreateTrustStore(type, storeFile, storePasswd);
-        testCreateKeyStore(type, storeFile, storePasswd);
+        testCreateTrustStore(type, storePath, storePasswd);
+        testCreateKeyStore(type, storePath, storePasswd);
     }
 
-    @AfterAll
-    public static void clean() throws IOException {
-        Files.deleteIfExists(Paths.get(TRUST_STORE_P12));
-        Files.deleteIfExists(Paths.get(TRUST_STORE_JKS));
-        Files.deleteIfExists(Paths.get(KEY_STORE_P12));
-        Files.deleteIfExists(Paths.get(KEY_STORE_JKS));
-        Files.deleteIfExists(Paths.get(STORE_P12));
-        Files.deleteIfExists(Paths.get(STORE_JKS));
+    private static Path path(String file) {
+        return BASE_DIR.resolve(Paths.get(file));
     }
 }

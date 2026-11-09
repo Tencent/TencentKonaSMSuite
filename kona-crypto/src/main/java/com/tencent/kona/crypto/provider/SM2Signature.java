@@ -1,3 +1,23 @@
+/*
+ * Copyright (C) 2022, 2025, Tencent. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation. Tencent designates
+ * this particular file as subject to the "Classpath" exception as provided
+ * in the LICENSE file that accompanied this code.
+ *
+ * This code is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License version 2 for more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program; if not, write to the Free Software Foundation, Inc.,
+ * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
 package com.tencent.kona.crypto.provider;
 
 import com.tencent.kona.crypto.spec.SM2ParameterSpec;
@@ -26,25 +46,24 @@ import java.security.interfaces.ECPrivateKey;
 import java.security.interfaces.ECPublicKey;
 import java.security.spec.AlgorithmParameterSpec;
 import java.security.spec.ECPoint;
-import java.util.Arrays;
-import java.util.Objects;
 
 import static com.tencent.kona.crypto.CryptoUtils.bigIntToBytes32;
 import static com.tencent.kona.crypto.CryptoUtils.toByteArrayLE;
 import static com.tencent.kona.crypto.spec.SM2ParameterSpec.CURVE;
 import static com.tencent.kona.crypto.spec.SM2ParameterSpec.GENERATOR;
 import static com.tencent.kona.crypto.spec.SM2ParameterSpec.ORDER;
-import static com.tencent.kona.crypto.util.Constants.defaultId;
-import static com.tencent.kona.sun.security.ec.ECOperations.INFINITY;
+import static com.tencent.kona.sun.security.ec.ECOperations.isInfinitePoint;
 import static com.tencent.kona.sun.security.ec.ECOperations.SM2OPS;
 import static com.tencent.kona.sun.security.ec.ECOperations.toECPoint;
 import static java.math.BigInteger.ONE;
 import static java.math.BigInteger.ZERO;
 
-public class SM2Signature extends SignatureSpi {
+public final class SM2Signature extends SignatureSpi {
 
-    private static final String PARAM_ID = "id";
-    private static final String PARAM_PUBLIC_KEY = "publicKey";
+    // The default ID 1234567812345678
+    private static final byte[] DEFAULT_ID = new byte[] {
+            49, 50, 51, 52, 53, 54, 55, 56,
+            49, 50, 51, 52, 53, 54, 55, 56};
 
     private SM2PrivateKey privateKey;
     private SM2PublicKey publicKey;
@@ -111,6 +130,10 @@ public class SM2Signature extends SignatureSpi {
     @Override
     protected void engineSetParameter(AlgorithmParameterSpec params)
             throws InvalidAlgorithmParameterException {
+        privateKey = null;
+        publicKey = null;
+        id = null;
+
         if (!(params instanceof SM2SignatureParameterSpec)) {
             throw new InvalidAlgorithmParameterException(
                     "Only accept SM2SignatureParameterSpec");
@@ -124,50 +147,15 @@ public class SM2Signature extends SignatureSpi {
     @Override
     protected void engineSetParameter(String param, Object value)
             throws InvalidParameterException {
-        Objects.requireNonNull(param);
-        Objects.requireNonNull(value);
-
-        if (isParamId(param)) {
-            id = ((byte[]) value).clone();
-        } else if (isParamPublicKey(param)) {
-            SM2PublicKey key = new SM2PublicKey((ECPublicKey) value);
-            byte[] encodedKey = key.getEncoded();
-
-            if (encodedKey.length == 0) {
-                throw new InvalidParameterException(
-                        "Invalid public key of parameter");
-            }
-
-            if (publicKey != null) {
-                if (!Arrays.equals(publicKey.getEncoded(), encodedKey)) {
-                    throw new InvalidParameterException(
-                            "public key of parameter is not match");
-                }
-            }
-        } else {
-            throw new InvalidParameterException("unsupported parameter: " + param);
-        }
+        throw new UnsupportedOperationException(
+                "Use setParameter(AlgorithmParameterSpec params) instead");
     }
 
     @Override
     protected Object engineGetParameter(String param)
             throws InvalidParameterException {
-        if (isParamId(param)) {
-            return id == null ? defaultId() : id.clone();
-        } else if (isParamPublicKey(param)) {
-            return publicKey;
-        } else {
-            throw new InvalidParameterException(
-                    "Only support id and publicKey: " + param);
-        }
-    }
-
-    private static boolean isParamId(String paramName) {
-        return PARAM_ID.equalsIgnoreCase(paramName);
-    }
-
-    private static boolean isParamPublicKey(String paramName) {
-        return PARAM_PUBLIC_KEY.equalsIgnoreCase(paramName);
+        throw new UnsupportedOperationException(
+                "getParameter(String param) not supported");
     }
 
     private void resetDigest() {
@@ -208,7 +196,7 @@ public class SM2Signature extends SignatureSpi {
     @Override
     protected byte[] engineSign() throws SignatureException {
         if (privateKey == null) {
-            throw new SignatureException("Private Key not initialized");
+            throw new SignatureException("Private key not initialized");
         }
 
         BigInteger d = privateKey.getS();
@@ -268,7 +256,7 @@ public class SM2Signature extends SignatureSpi {
     @Override
     protected boolean engineVerify(byte[] sigBytes) throws SignatureException {
         if (publicKey == null) {
-            throw new SignatureException("Public Key not initialized");
+            throw new SignatureException("Public key not initialized");
         }
 
         ECPoint publicPoint = publicKey.getW();
@@ -309,11 +297,11 @@ public class SM2Signature extends SignatureSpi {
         // B6: p = S'G + tPA
         MutablePoint p = SM2OPS.multiply(GENERATOR, toByteArrayLE(s));
         MutablePoint p2 = SM2OPS.multiply(publicPoint, toByteArrayLE(t));
-        SM2OPS.setSum(p, p2.asAffine());
-        ECPoint point = toECPoint(p);
-        if (point.equals(INFINITY)) {
+        SM2OPS.setSum(p, p2);
+        if (isInfinitePoint(p)) {
             return false;
         }
+        ECPoint point = toECPoint(p);
 
         // B7
         BigInteger expectedR = e.add(point.getAffineX()).mod(ORDER);
@@ -350,7 +338,7 @@ public class SM2Signature extends SignatureSpi {
     private byte[] z() {
         MessageDigest md = new SM3MessageDigest();
 
-        byte[] userId = id == null ? defaultId() : id;
+        byte[] userId = id == null ? DEFAULT_ID : id;
         int userIdLen = userId.length << 3;
         md.update((byte)(userIdLen >>> 8));
         md.update((byte)userIdLen);

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1996, 2022, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1996, 2025, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -38,7 +38,6 @@ import javax.security.auth.x500.X500Principal;
 
 import com.tencent.kona.crypto.CryptoInsts;
 import com.tencent.kona.crypto.spec.SM2SignatureParameterSpec;
-import com.tencent.kona.crypto.util.Constants;
 import com.tencent.kona.pkix.PKIXUtils;
 import com.tencent.kona.sun.security.provider.X509Factory;
 import com.tencent.kona.sun.security.util.Debug;
@@ -86,6 +85,11 @@ public class X509CertImpl extends X509Certificate
         implements DerEncoder, SMCertificate {
 
     private static final long serialVersionUID = -3457612960190864406L;
+
+    // The default ID 1234567812345678
+    private static final byte[] DEFAULT_ID = new byte[] {
+            49, 50, 51, 52, 53, 54, 55, 56,
+            49, 50, 51, 52, 53, 54, 55, 56};
 
     public static final String NAME = "x509";
 
@@ -137,8 +141,8 @@ public class X509CertImpl extends X509Certificate
      * {@link #newSigned}.
      */
     public X509CertImpl(X509CertInfo info, AlgorithmId algId, byte[] signature,
-                        byte[] signedCert) {
-        this.info = info;
+            byte[] signedCert) {
+        this.info = Objects.requireNonNull(info);
         this.algId = algId;
         this.signature = signature;
         this.signedCert = Objects.requireNonNull(signedCert);
@@ -230,7 +234,7 @@ public class X509CertImpl extends X509Certificate
         }
 
         return id == null || id.length == 0
-                ? Constants.defaultId()
+                ? DEFAULT_ID.clone()
                 : id.clone();
     }
 
@@ -488,7 +492,8 @@ public class X509CertImpl extends X509Certificate
      * @exception SignatureException on signature errors.
      * @exception CertificateException on encoding errors.
      */
-    public static X509CertImpl newSigned(X509CertInfo info, PrivateKey key, String algorithm)
+    public static X509CertImpl newSigned(X509CertInfo info, PrivateKey key,
+            String algorithm)
             throws CertificateException, NoSuchAlgorithmException,
             InvalidKeyException, NoSuchProviderException, SignatureException {
         return newSigned(info, key, algorithm, null);
@@ -512,7 +517,8 @@ public class X509CertImpl extends X509Certificate
      * @exception SignatureException on signature errors.
      * @exception CertificateException on encoding errors.
      */
-    public static X509CertImpl newSigned(X509CertInfo info, PrivateKey key, String algorithm, String provider)
+    public static X509CertImpl newSigned(X509CertInfo info, PrivateKey key,
+            String algorithm, String provider)
             throws CertificateException, NoSuchAlgorithmException,
             InvalidKeyException, NoSuchProviderException, SignatureException {
         Signature sigEngine = SignatureUtil.fromKey(
@@ -585,7 +591,7 @@ public class X509CertImpl extends X509Certificate
 
     /**
      * Return the requested attribute from the certificate.
-     *
+     * <p>
      * Note that the X509CertInfo is not cloned for performance reasons.
      * Callers must ensure that they do not modify it. All other
      * attributes are cloned.
@@ -601,7 +607,7 @@ public class X509CertImpl extends X509Certificate
      * before this function may be called.
      */
     public String toString() {
-        if (info == null || algId == null || signature == null)
+        if (algId == null || signature == null)
             return "";
 
         HexDumpEncoder encoder = new HexDumpEncoder();
@@ -618,8 +624,6 @@ public class X509CertImpl extends X509Certificate
      * @return the publickey.
      */
     public PublicKey getPublicKey() {
-        if (info == null)
-            return null;
         return info.getKey().getKey();
     }
 
@@ -629,8 +633,6 @@ public class X509CertImpl extends X509Certificate
      * @return the version number, i.e. 1, 2 or 3.
      */
     public int getVersion() {
-        if (info == null)
-            return -1;
         try {
             int vers = info.getVersion().getVersion();
             return vers + 1;
@@ -657,8 +659,6 @@ public class X509CertImpl extends X509Certificate
      * @return the serial number.
      */
     public SerialNumber getSerialNumberObject() {
-        if (info == null)
-            return null;
         return info.getSerialNumber().getSerial();
     }
 
@@ -669,8 +669,6 @@ public class X509CertImpl extends X509Certificate
      */
     @SuppressWarnings("deprecation")
     public Principal getSubjectDN() {
-        if (info == null)
-            return null;
         return info.getSubject();
     }
 
@@ -680,9 +678,6 @@ public class X509CertImpl extends X509Certificate
      * also aware of X509CertImpl mutability.
      */
     public X500Principal getSubjectX500Principal() {
-        if (info == null) {
-            return null;
-        }
         try {
             return info.getSubject().asX500Principal();
         } catch (Exception e) {
@@ -697,8 +692,6 @@ public class X509CertImpl extends X509Certificate
      */
     @SuppressWarnings("deprecation")
     public Principal getIssuerDN() {
-        if (info == null)
-            return null;
         return info.getIssuer();
     }
 
@@ -708,9 +701,6 @@ public class X509CertImpl extends X509Certificate
      * also aware of X509CertImpl mutability.
      */
     public X500Principal getIssuerX500Principal() {
-        if (info == null) {
-            return null;
-        }
         try {
             return info.getIssuer().asX500Principal();
         } catch (Exception e) {
@@ -724,8 +714,6 @@ public class X509CertImpl extends X509Certificate
      * @return the start date of the validity period.
      */
     public Date getNotBefore() {
-        if (info == null)
-            return null;
         return info.getValidity().getNotBefore();
     }
 
@@ -735,8 +723,6 @@ public class X509CertImpl extends X509Certificate
      * @return the end date of the validity period.
      */
     public Date getNotAfter() {
-        if (info == null)
-            return null;
         return info.getValidity().getNotAfter();
     }
 
@@ -749,10 +735,7 @@ public class X509CertImpl extends X509Certificate
      * @exception CertificateEncodingException if an encoding error occurs.
      */
     public byte[] getTBSCertificate() throws CertificateEncodingException {
-        if (info != null) {
-            return info.getEncodedInfo();
-        } else
-            throw new CertificateEncodingException("Uninitialized certificate");
+        return info.getEncodedInfo();
     }
 
     /**
@@ -813,8 +796,6 @@ public class X509CertImpl extends X509Certificate
      * @return the Issuer Unique Identity.
      */
     public boolean[] getIssuerUniqueID() {
-        if (info == null)
-            return null;
         UniqueIdentity id = info.getIssuerUniqueId();
         if (id == null)
             return null;
@@ -828,8 +809,6 @@ public class X509CertImpl extends X509Certificate
      * @return the Subject Unique Identity.
      */
     public boolean[] getSubjectUniqueID() {
-        if (info == null)
-            return null;
         UniqueIdentity id = info.getSubjectUniqueId();
         if (id == null)
             return null;
@@ -982,8 +961,6 @@ public class X509CertImpl extends X509Certificate
      * not supported, otherwise return false.
      */
     public boolean hasUnsupportedCriticalExtension() {
-        if (info == null)
-            return false;
         CertificateExtensions exts = info.getExtensions();
         if (exts == null)
             return false;
@@ -999,16 +976,14 @@ public class X509CertImpl extends X509Certificate
      * certificate that are marked critical.
      */
     public Set<String> getCriticalExtensionOIDs() {
-        if (info == null) {
-            return null;
-        }
         try {
             CertificateExtensions exts = info.getExtensions();
             if (exts == null) {
                 return null;
             }
             Set<String> extSet = new TreeSet<>();
-            for (com.tencent.kona.sun.security.x509.Extension ex : exts.getAllExtensions()) {
+            for (com.tencent.kona.sun.security.x509.Extension ex
+                    : exts.getAllExtensions()) {
                 if (ex.isCritical()) {
                     extSet.add(ex.getExtensionId().toString());
                 }
@@ -1028,16 +1003,14 @@ public class X509CertImpl extends X509Certificate
      * certificate that are NOT marked critical.
      */
     public Set<String> getNonCriticalExtensionOIDs() {
-        if (info == null) {
-            return null;
-        }
         try {
             CertificateExtensions exts = info.getExtensions();
             if (exts == null) {
                 return null;
             }
             Set<String> extSet = new TreeSet<>();
-            for (com.tencent.kona.sun.security.x509.Extension ex : exts.getAllExtensions()) {
+            for (com.tencent.kona.sun.security.x509.Extension ex
+                    : exts.getAllExtensions()) {
                 if (!ex.isCritical()) {
                     extSet.add(ex.getExtensionId().toString());
                 }
@@ -1057,9 +1030,6 @@ public class X509CertImpl extends X509Certificate
      *         extension
      */
     public Extension getExtension(ObjectIdentifier oid) {
-        if (info == null) {
-            return null;
-        }
         CertificateExtensions extensions = info.getExtensions();
         if (extensions != null) {
             Extension ex = extensions.getExtension(oid.toString());
@@ -1078,9 +1048,6 @@ public class X509CertImpl extends X509Certificate
     }
 
     public Extension getUnparseableExtension(ObjectIdentifier oid) {
-        if (info == null) {
-            return null;
-        }
         CertificateExtensions extensions = info.getExtensions();
         if (extensions == null) {
             return null;
@@ -1094,6 +1061,8 @@ public class X509CertImpl extends X509Certificate
      * oid String.
      *
      * @param oid the Object Identifier value for the extension.
+     * @return the DER-encoded extension value, or {@code null} if
+     *         the extensions are not present or the value is not found
      */
     public byte[] getExtensionValue(String oid) {
         try {
@@ -1101,13 +1070,12 @@ public class X509CertImpl extends X509Certificate
             String extAlias = OIDMap.getName(findOID);
             Extension certExt = null;
             CertificateExtensions exts = info.getExtensions();
+            if (exts == null) {
+                return null;
+            }
 
             if (extAlias == null) { // may be unknown
                 // get the extensions, search through' for this oid
-                if (exts == null) {
-                    return null;
-                }
-
                 for (Extension ex : exts.getAllExtensions()) {
                     ObjectIdentifier inCertOID = ex.getExtensionId();
                     if (inCertOID.equals((Object) findOID)) {
@@ -1116,12 +1084,10 @@ public class X509CertImpl extends X509Certificate
                     }
                 }
             } else { // there's subclass that can handle this extension
-                certExt = getInfo().getExtensions().getExtension(extAlias);
+                certExt = exts.getExtension(extAlias);
             }
             if (certExt == null) {
-                if (exts != null) {
-                    certExt = exts.getUnparseableExtensions().get(oid);
-                }
+                certExt = exts.getUnparseableExtensions().get(oid);
                 if (certExt == null) {
                     return null;
                 }
@@ -1145,8 +1111,12 @@ public class X509CertImpl extends X509Certificate
      */
     public boolean[] getKeyUsage() {
         try {
+            CertificateExtensions extensions = info.getExtensions();
+            if (extensions == null) {
+                return null;
+            }
             KeyUsageExtension certExt = (KeyUsageExtension)
-                    getInfo().getExtensions().getExtension(KeyUsageExtension.NAME);
+                    extensions.getExtension(KeyUsageExtension.NAME);
             if (certExt == null)
                 return null;
 
@@ -1265,7 +1235,7 @@ public class X509CertImpl extends X509Certificate
         for (GeneralName gname : names.names()) {
             GeneralNameInterface name = gname.getName();
             List<Object> nameEntry = new ArrayList<>(2);
-            nameEntry.add(Integer.valueOf(name.getType()));
+            nameEntry.add(name.getType());
             switch (name.getType()) {
                 case GeneralNameInterface.NAME_RFC822:
                     nameEntry.add(((RFC822Name) name).getName());
@@ -1514,7 +1484,7 @@ public class X509CertImpl extends X509Certificate
      * ASN.1 encoding.
      */
     private static X500Principal getX500Principal(X509Certificate cert,
-                                                  boolean getIssuer) throws Exception {
+            boolean getIssuer) throws Exception {
         byte[] encoded = cert.getEncoded();
         DerInputStream derIn = new DerInputStream(encoded);
         DerValue tbsCert = derIn.getSequence(3)[0];
@@ -1606,7 +1576,7 @@ public class X509CertImpl extends X509Certificate
      * the certificate. In case of exception, returns false.
      */
     public static boolean isSelfSigned(X509Certificate cert,
-                                       String sigProvider) {
+            String sigProvider) {
         if (isSelfIssued(cert)) {
             try {
                 if (sigProvider == null) {
@@ -1640,7 +1610,7 @@ public class X509CertImpl extends X509Certificate
     }
 
     private static String getFingerprintInternal(String algorithm,
-                                                 byte[] encodedCert, Debug debug) {
+            byte[] encodedCert, Debug debug) {
         try {
             MessageDigest md = CryptoInsts.getMessageDigest(algorithm);
             byte[] digest = md.digest(encodedCert);
@@ -1664,7 +1634,7 @@ public class X509CertImpl extends X509Certificate
      *     of an exception
      */
     public static String getFingerprint(String algorithm,
-                                        X509Certificate cert, Debug debug) {
+            X509Certificate cert, Debug debug) {
         if (cert instanceof X509CertImpl) {
             return ((X509CertImpl)cert).getFingerprint(algorithm, debug);
         } else {
@@ -1677,5 +1647,20 @@ public class X509CertImpl extends X509Certificate
                 return null;
             }
         }
+    }
+
+    /**
+     * Restores the state of this object from the stream.
+     * <p>
+     * Deserialization of this object is not supported.
+     *
+     * @param  stream the {@code ObjectInputStream} from which data is read
+     * @throws IOException if an I/O error occurs
+     * @throws ClassNotFoundException if a serialized class cannot be loaded
+     */
+    private void readObject(ObjectInputStream stream)
+            throws IOException, ClassNotFoundException {
+        throw new InvalidObjectException(
+                "X509CertImpls are not directly deserializable");
     }
 }

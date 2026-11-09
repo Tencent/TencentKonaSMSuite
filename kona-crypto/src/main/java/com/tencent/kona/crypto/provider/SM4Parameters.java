@@ -1,3 +1,23 @@
+/*
+ * Copyright (C) 2022, 2023, Tencent. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation. Tencent designates
+ * this particular file as subject to the "Classpath" exception as provided
+ * in the LICENSE file that accompanied this code.
+ *
+ * This code is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License version 2 for more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program; if not, write to the Free Software Foundation, Inc.,
+ * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
 package com.tencent.kona.crypto.provider;
 
 import com.tencent.kona.sun.security.util.DerInputStream;
@@ -93,20 +113,24 @@ public final class SM4Parameters extends AlgorithmParametersSpi {
     protected <T extends AlgorithmParameterSpec> T engineGetParameterSpec(
             Class<T> paramSpec) throws InvalidParameterSpecException {
         if (IvParameterSpec.class.isAssignableFrom(paramSpec)) {
-            try {
-                decode();
-            } catch (IOException e) {
-                throw new InvalidParameterSpecException(
-                        "Decode parameters failed: " + e.getMessage());
+            if (iv == null) {
+                try {
+                    decode();
+                } catch (IOException e) {
+                    throw new InvalidParameterSpecException(
+                            "Decode parameters failed: " + e.getMessage());
+                }
             }
 
             return paramSpec.cast(new IvParameterSpec(iv));
         } else if (GCMParameterSpec.class.isAssignableFrom(paramSpec)) {
-            try {
-                gcmDecode();
-            } catch (IOException e) {
-                throw new InvalidParameterSpecException(
-                        "Decode GCM parameters failed: " + e.getMessage());
+            if (iv == null) {
+                try {
+                    gcmDecode();
+                } catch (IOException e) {
+                    throw new InvalidParameterSpecException(
+                            "Decode GCM parameters failed: " + e.getMessage());
+                }
             }
 
             if (tagLen == SM4_GCM_TAG_LEN) {

@@ -24,6 +24,7 @@
 package com.tencent.kona.ssl.perf;
 
 import com.tencent.kona.ssl.interop.ContextProtocol;
+import com.tencent.kona.ssl.interop.Provider;
 import com.tencent.kona.ssl.interop.SmCertTuple;
 import com.tencent.kona.ssl.interop.Utilities;
 import com.tencent.kona.ssl.TestUtils;
@@ -52,7 +53,7 @@ import java.util.concurrent.TimeUnit;
 import static com.tencent.kona.ssl.tlcp.TlcpUtils.*;
 
 @Warmup(iterations = 5, time = 5)
-@Measurement(iterations = 5, time = 10)
+@Measurement(iterations = 5, time = 5)
 @Fork(value = 2, jvmArgsAppend = {"-server", "-Xms2048M", "-Xmx2048M", "-XX:+UseG1GC"})
 @Threads(1)
 @BenchmarkMode(Mode.Throughput)
@@ -66,7 +67,7 @@ public class KonaSSLTlcpHandshakePerfTest {
             = new SmCertTuple(INTCA_CERT, CLIENT_SIGN_CERT, CLIENT_ENC_CERT);
 
     static {
-        TestUtils.addProviders();
+        TestUtils.insertProvidersAtTop();
     }
 
     private SSLContext serverContext;
@@ -86,14 +87,18 @@ public class KonaSSLTlcpHandshakePerfTest {
     @Param({"TLCPv1.1"})
     String protocol;
 
+    @Param({"TLCP_ECC_SM4_CBC_SM3", "TLCP_ECDHE_SM4_CBC_SM3",
+            "TLCP_ECC_SM4_GCM_SM3", "TLCP_ECDHE_SM4_GCM_SM3"})
+    String cipherSuite;
+
     @Param({"false", "true"})
     boolean resume;
 
     @Setup(Level.Trial)
     public void init() throws Exception {
-        serverContext = Utilities.createSSLContext(
+        serverContext = Utilities.createSSLContext(Provider.KONA,
                 ContextProtocol.TLCP11, SERVER_CERT_TUPLE);
-        clientContext = Utilities.createSSLContext(
+        clientContext = Utilities.createSSLContext(Provider.KONA,
                 ContextProtocol.TLCP11, CLIENT_CERT_TUPLE);
     }
 
@@ -167,7 +172,7 @@ public class KonaSSLTlcpHandshakePerfTest {
         clientEngine = clientContext.createSSLEngine("client", 80);
         clientEngine.setUseClientMode(true);
         clientEngine.setEnabledProtocols(new String[] {"TLCPv1.1"});
-        clientEngine.setEnabledCipherSuites(new String[] { "TLCP_ECC_SM4_CBC_SM3" });
+        clientEngine.setEnabledCipherSuites(new String[] {cipherSuite});
     }
 
     private HandshakeStatus checkResult(SSLEngine engine, SSLEngineResult result) {

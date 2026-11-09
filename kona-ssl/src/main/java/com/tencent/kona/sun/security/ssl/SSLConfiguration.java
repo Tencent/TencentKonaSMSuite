@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2018, 2022, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2018, 2024, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -29,12 +29,7 @@ import java.security.AccessControlContext;
 import java.security.AccessController;
 import java.security.AlgorithmConstraints;
 import java.security.NoSuchAlgorithmException;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collection;
-import java.util.Collections;
-import java.util.HashMap;
-import java.util.List;
+import java.util.*;
 import java.util.function.BiFunction;
 import javax.net.ssl.HandshakeCompletedListener;
 import javax.net.ssl.SNIMatcher;
@@ -44,7 +39,10 @@ import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSocket;
 
 import com.tencent.kona.crypto.CryptoInsts;
+import com.tencent.kona.sun.security.action.GetIntegerAction;
 import com.tencent.kona.sun.security.action.GetPropertyAction;
+import com.tencent.kona.sun.security.ssl.SSLExtension.ClientExtensions;
+import com.tencent.kona.sun.security.ssl.SSLExtension.ServerExtensions;
 
 import static com.tencent.kona.sun.security.ssl.Utilities.SUPPORT_ALPN;
 
@@ -67,7 +65,7 @@ final class SSLConfiguration implements Cloneable {
 
     // The configured signature schemes for "signature_algorithms" and
     // "signature_algorithms_cert" extensions
-    List<SignatureScheme>       signatureSchemes;
+    String[]                   signatureSchemes;
 
     // the configured named groups for the "supported_groups" extensions
     String[]                   namedGroups;
@@ -113,16 +111,23 @@ final class SSLConfiguration implements Cloneable {
     static final int maxHandshakeMessageSize = Utilities.privilegedGetIntegerProperty(
             "com.tencent.kona.ssl.maxHandshakeMessageSize", 32768);
 
-    // Set the max certificate chain length to 10
-    static final int maxCertificateChainLength = Utilities.privilegedGetIntegerProperty(
-            "com.tencent.kona.ssl.maxCertificateChainLength", 10);
+    // Limit the certificate chain length accepted from clients
+    static final int maxInboundClientCertChainLen;
 
-    static final boolean enableDtlsResumeCookie = Utilities.getBooleanProperty(
-            "jdk.tls.enableDtlsResumeCookie", true);
+    // Limit the certificate chain length accepted from servers
+    static final int maxInboundServerCertChainLen;
 
     // To switch off the supported_groups extension for DHE cipher suite.
     static final boolean enableFFDHE =
             Utilities.getBooleanProperty("jsse.enableFFDHE", true);
+
+    static final boolean enableDtlsResumeCookie = Utilities.getBooleanProperty(
+            "jdk.tls.enableDtlsResumeCookie", true);
+
+    // Number of NewSessionTickets that will be sent by the server.
+    static final int serverNewSessionTicketCount;
+    // Default for NewSessionTickets
+    static final int SERVER_NST_DEFAULT = 1;
 
     // Is the extended_master_secret extension supported?
     static {
@@ -136,6 +141,91 @@ final class SSLConfiguration implements Cloneable {
             }
         }
         useExtendedMasterSecret = supportExtendedMasterSecret;
+    }
+
+    static {
+        boolean globalPropSet = false;
+
+        /*
+         * jdk.tls.maxCertificateChainLength system property works for both
+         * server and client modes.
+         */
+        Integer maxCertificateChainLength = GetIntegerAction.privilegedGetProperty(
+                "jdk.tls.maxCertificateChainLength");
+        if (maxCertificateChainLength != null && maxCertificateChainLength >= 0) {
+            globalPropSet = true;
+        }
+
+        /*
+         * jdk.tls.server.maxInboundCertificateChainLength system property
+         * works in server mode.
+         * maxInboundClientCertChainLen is the maximum length of a client
+         * certificate chain accepted by a server. It is determined as follows:
+         *  - If the jdk.tls.server.maxInboundCertificateChainLength system
+         *    property is set and its value >= 0, it uses that value.
+         *  - Otherwise, if the jdk.tls.maxCertificateChainLength system
+         *    property is set and its value >= 0, it uses that value.
+         *  - Otherwise it is set to a default value of 8.
+         */
+        Integer inboundClientLen = GetIntegerAction.privilegedGetProperty(
+                "jdk.tls.server.maxInboundCertificateChainLength");
+
+        // Default for jdk.tls.server.maxInboundCertificateChainLength is 8
+        if (inboundClientLen == null || inboundClientLen < 0) {
+            maxInboundClientCertChainLen = globalPropSet ?
+                    maxCertificateChainLength : 8;
+        } else {
+            maxInboundClientCertChainLen = inboundClientLen;
+        }
+
+        /*
+         * jdk.tls.client.maxInboundCertificateChainLength system property
+         * works in client mode.
+         * maxInboundServerCertChainLen is the maximum length of a server
+         * certificate chain accepted by a client. It is determined as follows:
+         *  - If the jdk.tls.client.maxInboundCertificateChainLength system
+         *    property is set and its value >= 0, it uses that value.
+         *  - Otherwise, if the jdk.tls.maxCertificateChainLength system
+         *    property is set and its value >= 0, it uses that value.
+         *  - Otherwise it is set to a default value of 10.
+         */
+        Integer inboundServerLen = GetIntegerAction.privilegedGetProperty(
+            "jdk.tls.client.maxInboundCertificateChainLength");
+
+        // Default for jdk.tls.client.maxInboundCertificateChainLength is 10
+        if (inboundServerLen == null || inboundServerLen < 0) {
+            maxInboundServerCertChainLen = globalPropSet ?
+                    maxCertificateChainLength : 10;
+        } else {
+            maxInboundServerCertChainLen = inboundServerLen;
+        }
+
+        /*
+         * jdk.tls.server.newSessionTicketCount system property
+         * Sets the number of NewSessionTickets sent to a TLS 1.3 resumption
+         * client.  The value must be between 0 and 10.  Default is defined by
+         * SERVER_NST_DEFAULT.
+         */
+        Integer nstServerCount = GetIntegerAction.privilegedGetProperty(
+                "jdk.tls.server.newSessionTicketCount");
+        if (nstServerCount == null || nstServerCount < 0 ||
+                nstServerCount > 10) {
+            serverNewSessionTicketCount = SERVER_NST_DEFAULT;
+            if (nstServerCount != null && SSLLogger.isOn &&
+                    SSLLogger.isOn("ssl,handshake")) {
+                SSLLogger.fine(
+                        "jdk.tls.server.newSessionTicketCount defaults to " +
+                                SERVER_NST_DEFAULT + " as the property was not " +
+                                "between 0 and 10");
+            }
+        } else {
+            serverNewSessionTicketCount = nstServerCount;
+            if (SSLLogger.isOn && SSLLogger.isOn("ssl,handshake")) {
+                SSLLogger.fine(
+                        "jdk.tls.server.newSessionTicketCount set to " +
+                                serverNewSessionTicketCount);
+            }
+        }
     }
 
     SSLConfiguration(SSLContextImpl sslContext, boolean isClientMode) {
@@ -218,6 +308,7 @@ final class SSLConfiguration implements Cloneable {
         params.setUseCipherSuitesOrder(this.preferLocalCipherSuites);
 //        params.setEnableRetransmissions(this.enableRetransmissions);
 //        params.setMaximumPacketSize(this.maximumPacketSize);
+//        params.setSignatureSchemes(this.signatureSchemes);
 
         return params;
     }
@@ -287,6 +378,13 @@ final class SSLConfiguration implements Cloneable {
         // due to the new APIs on namedGroups in SSLParameters are not supported
         this.namedGroups = NamedGroup.SupportedGroups.namedGroups;
 
+//        String[] ss = params.getSignatureSchemes();
+//        if (ss != null) {
+//            // Note if 'ss' is empty, then no signature schemes should be
+//            // specified over the connections.
+//            this.signatureSchemes = ss;
+//        }   // Otherwise, use the default values
+
         this.preferLocalCipherSuites = params.getUseCipherSuitesOrder();
 //        this.enableRetransmissions = params.getEnableRetransmissions();
 //        this.maximumPacketSize = params.getMaximumPacketSize();
@@ -328,8 +426,8 @@ final class SSLConfiguration implements Cloneable {
         for (ProtocolVersion protocolVersion : enabledProtocols) {
             if (extension.isAvailable(protocolVersion)) {
                 if (isClientMode ?
-                        SSLExtension.ClientExtensions.defaults.contains(extension) :
-                        SSLExtension.ServerExtensions.defaults.contains(extension)) {
+                        ClientExtensions.defaults.contains(extension) :
+                        ServerExtensions.defaults.contains(extension)) {
                     return true;
                 }
             }
@@ -344,8 +442,8 @@ final class SSLConfiguration implements Cloneable {
     boolean isAvailable(SSLExtension extension,
             ProtocolVersion protocolVersion) {
         return extension.isAvailable(protocolVersion) &&
-                (isClientMode ? SSLExtension.ClientExtensions.defaults.contains(extension) :
-                                SSLExtension.ServerExtensions.defaults.contains(extension));
+                (isClientMode ? ClientExtensions.defaults.contains(extension) :
+                                ServerExtensions.defaults.contains(extension));
     }
 
     /**
@@ -429,10 +527,15 @@ final class SSLConfiguration implements Cloneable {
     void toggleClientMode() {
         this.isClientMode ^= true;
 
-        // reset the signature schemes
-        this.signatureSchemes = isClientMode ?
-                CustomizedClientSignatureSchemes.signatureSchemes :
-                CustomizedServerSignatureSchemes.signatureSchemes;
+        // Reset the signature schemes, if it was configured with SSLParameters.
+        if (Arrays.equals(signatureSchemes,
+                CustomizedClientSignatureSchemes.signatureSchemes) ||
+            Arrays.equals(signatureSchemes,
+                    CustomizedServerSignatureSchemes.signatureSchemes)) {
+            this.signatureSchemes = isClientMode ?
+                    CustomizedClientSignatureSchemes.signatureSchemes :
+                    CustomizedServerSignatureSchemes.signatureSchemes;
+        }
     }
 
     @Override
@@ -460,7 +563,7 @@ final class SSLConfiguration implements Cloneable {
     //
     // See Effective Java Second Edition: Item 71.
     private static final class CustomizedClientSignatureSchemes {
-        private static final List<SignatureScheme> signatureSchemes =
+        private static final String[] signatureSchemes =
                 getCustomizedSignatureScheme("com.tencent.kona.ssl.client.signatureSchemes");
     }
 
@@ -468,7 +571,7 @@ final class SSLConfiguration implements Cloneable {
     //
     // See Effective Java Second Edition: Item 71.
     private static final class CustomizedServerSignatureSchemes {
-        private static final List<SignatureScheme> signatureSchemes =
+        private static final String[] signatureSchemes =
                 getCustomizedSignatureScheme("com.tencent.kona.ssl.server.signatureSchemes");
     }
 
@@ -476,14 +579,12 @@ final class SSLConfiguration implements Cloneable {
      * Get the customized signature schemes specified by the given
      * system property.
      */
-    private static List<SignatureScheme> getCustomizedSignatureScheme(
-            String propertyName) {
-
+    private static String[] getCustomizedSignatureScheme(String propertyName) {
         String property = GetPropertyAction.privilegedGetProperty(propertyName);
         if (SSLLogger.isOn && SSLLogger.isOn("ssl,sslctx")) {
             SSLLogger.fine(
                     "System property " + propertyName + " is set to '" +
-                    property + "'");
+                            property + "'");
         }
         if (property != null && !property.isEmpty()) {
             // remove double quote marks from beginning/end of the property
@@ -495,31 +596,35 @@ final class SSLConfiguration implements Cloneable {
 
         if (property != null && !property.isEmpty()) {
             String[] signatureSchemeNames = property.split(",");
-            List<SignatureScheme> signatureSchemes =
-                        new ArrayList<>(signatureSchemeNames.length);
-            for (int i = 0; i < signatureSchemeNames.length; i++) {
-                signatureSchemeNames[i] = signatureSchemeNames[i].trim();
-                if (signatureSchemeNames[i].isEmpty()) {
+            List<String> signatureSchemes =
+                    new ArrayList<>(signatureSchemeNames.length);
+            for (String schemeName : signatureSchemeNames) {
+                schemeName = schemeName.trim();
+                if (schemeName.isEmpty()) {
                     continue;
                 }
 
-                SignatureScheme scheme =
-                    SignatureScheme.nameOf(signatureSchemeNames[i]);
+                // Check the availability
+                SignatureScheme scheme = SignatureScheme.nameOf(schemeName);
                 if (scheme != null && scheme.isAvailable) {
-                    signatureSchemes.add(scheme);
+                    signatureSchemes.add(schemeName);
                 } else {
                     if (SSLLogger.isOn && SSLLogger.isOn("ssl,sslctx")) {
                         SSLLogger.fine(
                                 "The current installed providers do not " +
-                                "support signature scheme: " +
-                                signatureSchemeNames[i]);
+                                        "support signature scheme: " + schemeName);
+
                     }
                 }
             }
 
-            return signatureSchemes;
+            if (!signatureSchemes.isEmpty()) {
+                return signatureSchemes.toArray(new String[0]);
+            }
         }
 
-        return Collections.emptyList();
+        // Note that if the System Property value is not defined (JDK
+        // default value) or empty, the provider-specific default is used.
+        return null;
     }
 }

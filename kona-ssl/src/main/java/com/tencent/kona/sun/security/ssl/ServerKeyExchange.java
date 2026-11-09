@@ -29,6 +29,8 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.Map;
 
+import com.tencent.kona.sun.security.ssl.SSLHandshake.HandshakeMessage;
+
 /**
  * Pack of the ServerKeyExchange handshake message.
  */
@@ -50,7 +52,7 @@ final class ServerKeyExchange {
 
         @Override
         public byte[] produce(ConnectionContext context,
-                SSLHandshake.HandshakeMessage message) throws IOException {
+                HandshakeMessage message) throws IOException {
             // The producing happens in server side only.
             ServerHandshakeContext shc = (ServerHandshakeContext)context;
 
@@ -119,6 +121,11 @@ final class ServerKeyExchange {
                         ke.getHandshakeConsumers(chc)) {
                     if (hc.getKey() == SSLHandshake.SERVER_KEY_EXCHANGE.id) {
                         hc.getValue().consume(context, message);
+                        // The specific consumer completed the parsing and the
+                        // verification required by the negotiated key exchange
+                        // (for K_SM2 this includes the SKE signature check,
+                        // which throws a fatal on failure before reaching here).
+                        chc.receivedServerKeyExchange = true;
                         return;
                     }
                 }

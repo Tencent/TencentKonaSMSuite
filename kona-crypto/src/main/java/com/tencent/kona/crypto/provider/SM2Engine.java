@@ -1,6 +1,25 @@
+/*
+ * Copyright (C) 2022, 2024, Tencent. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation. Tencent designates
+ * this particular file as subject to the "Classpath" exception as provided
+ * in the LICENSE file that accompanied this code.
+ *
+ * This code is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License version 2 for more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program; if not, write to the Free Software Foundation, Inc.,
+ * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
 package com.tencent.kona.crypto.provider;
 
-import com.tencent.kona.crypto.CryptoUtils;
 import com.tencent.kona.sun.security.util.DerInputStream;
 import com.tencent.kona.sun.security.util.DerOutputStream;
 import com.tencent.kona.sun.security.util.DerValue;
@@ -29,25 +48,29 @@ public final class SM2Engine {
     private SM2PrivateKey privateKey;
     private SecureRandom random;
 
-    private boolean forEncryption;
+    private boolean encrypted;
 
     private SM3Engine sm3;
 
-    public void init(boolean forEncryption, ECKey key, SecureRandom random) {
+    public void init(boolean encrypted, ECKey key, SecureRandom random) {
         publicKey = null;
         privateKey = null;
         sm3 = null;
 
-        if (forEncryption) {
+        if (encrypted) {
             publicKey = (SM2PublicKey) key;
         } else {
             privateKey = (SM2PrivateKey) key;
         }
         this.random = random;
 
-        this.forEncryption = forEncryption;
+        this.encrypted = encrypted;
 
         sm3 = new SM3Engine();
+    }
+
+    public boolean encrypted() {
+        return encrypted;
     }
 
     public byte[] processBlock(byte[] input, int inputOffset, int inputLen)
@@ -56,7 +79,7 @@ public final class SM2Engine {
             throw new BadPaddingException("Invalid input");
         }
 
-        if (forEncryption) {
+        if (encrypted) {
             return encrypt(input, inputOffset, inputLen);
         } else {
             return decrypt(input, inputOffset, inputLen);
@@ -118,7 +141,7 @@ public final class SM2Engine {
     }
 
     private static boolean isAllZero(byte[] byteArr) {
-        boolean result = true;
+        boolean result = byteArr.length > 0;
 
         for (byte b : byteArr){
             result &= b == 0;
@@ -206,8 +229,8 @@ public final class SM2Engine {
     }
 
     private byte[] kdf(ECPoint point, int keyLen) {
-        byte[] xArr = CryptoUtils.bigIntToBytes32(point.getAffineX());
-        byte[] yArr = CryptoUtils.bigIntToBytes32(point.getAffineY());
+        byte[] xArr = bigIntToBytes32(point.getAffineX());
+        byte[] yArr = bigIntToBytes32(point.getAffineY());
 
         byte[] input = new byte[xArr.length + yArr.length];
         System.arraycopy(xArr, 0, input, 0, xArr.length);

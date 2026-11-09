@@ -1,7 +1,25 @@
+/*
+ * Copyright (C) 2022, 2024, Tencent. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License version 2 only, as
+ * published by the Free Software Foundation.
+ *
+ * This code is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * version 2 for more details (a copy is included in the LICENSE file that
+ * accompanied this code).
+ *
+ * You should have received a copy of the GNU General Public License version
+ * 2 along with this work; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
 package com.tencent.kona.pkix.provider;
 
 import com.tencent.kona.crypto.CryptoInsts;
-import com.tencent.kona.sun.security.pkcs.PKCS8Key;
 import com.tencent.kona.sun.security.x509.X509Key;
 import com.tencent.kona.pkix.TestUtils;
 import org.junit.jupiter.api.Assertions;
@@ -38,7 +56,7 @@ public class KeyFactoryTest {
         X509Certificate x509Cert = TestUtils.certAsFile("ca-sm2sm2.crt");
         PublicKey publicKey = x509Cert.getPublicKey();
 
-        KeyFactory keyFactory = CryptoInsts.getKeyFactory("EC");
+        KeyFactory keyFactory = KeyFactory.getInstance("EC", CryptoInsts.PROV);
 
         ECPublicKeySpec publicKeySpec = keyFactory.getKeySpec(
                 publicKey, ECPublicKeySpec.class);
@@ -64,7 +82,7 @@ public class KeyFactoryTest {
         X509Certificate x509Cert = TestUtils.certAsFile("ca-sm2sm2.crt");
         ECPublicKey publicKey = (ECPublicKey) x509Cert.getPublicKey();
 
-        KeyFactory keyFactory = CryptoInsts.getKeyFactory("EC");
+        KeyFactory keyFactory = KeyFactory.getInstance("EC", CryptoInsts.PROV);
 
         ECPublicKeySpec ecPublicKeySpec = keyFactory.getKeySpec(
                 publicKey, ECPublicKeySpec.class);
@@ -101,7 +119,6 @@ public class KeyFactoryTest {
         testGeneratePrivateKey(TestUtils.encryptedECPrivateKeyAsFile(
                 "ca-sm2sm2_enc.key", PASSPHRASE));
         testGeneratePrivateKey(TestUtils.encryptedECPrivateKeyAsFile(
-                "PBEWithHmacSM3AndSM4", "EC",
                 "ca-sm2sm2_enc-sm4.key", PASSPHRASE));
     }
 
@@ -116,7 +133,7 @@ public class KeyFactoryTest {
 
     private void testGenerateRSAPrivateKey(RSAPrivateKey privateKey)
             throws Exception {
-        KeyFactory keyFactory = CryptoInsts.getKeyFactory("RSA");
+        KeyFactory keyFactory = KeyFactory.getInstance("RSA");
 
         RSAPrivateKeySpec rsaPrivateKeySpec = keyFactory.getKeySpec(
                 privateKey, RSAPrivateKeySpec.class);
@@ -128,7 +145,7 @@ public class KeyFactoryTest {
 
         PKCS8EncodedKeySpec pkcs8KeySpec = keyFactory.getKeySpec(
                 privateKey, PKCS8EncodedKeySpec.class);
-        PKCS8Key pkcs8Key = (PKCS8Key) keyFactory.generatePrivate(
+        RSAPrivateKey pkcs8Key = (RSAPrivateKey) keyFactory.generatePrivate(
                 pkcs8KeySpec);
         Assertions.assertArrayEquals(
                 privateKey.getEncoded(), pkcs8Key.getEncoded());
@@ -136,7 +153,7 @@ public class KeyFactoryTest {
 
     private void testGenerateECPrivateKey(ECPrivateKey privateKey)
             throws Exception {
-        KeyFactory keyFactory = CryptoInsts.getKeyFactory("EC");
+        KeyFactory keyFactory = KeyFactory.getInstance("EC", CryptoInsts.PROV);
 
         ECPrivateKeySpec ecPrivateKeySpec = keyFactory.getKeySpec(
                 privateKey, ECPrivateKeySpec.class);
@@ -146,7 +163,7 @@ public class KeyFactoryTest {
 
         PKCS8EncodedKeySpec pkcs8KeySpec = keyFactory.getKeySpec(
                 privateKey, PKCS8EncodedKeySpec.class);
-        PKCS8Key pkcs8Key = (PKCS8Key) keyFactory.generatePrivate(
+        ECPrivateKey pkcs8Key = (ECPrivateKey) keyFactory.generatePrivate(
                 pkcs8KeySpec);
         Assertions.assertArrayEquals(
                 privateKey.getEncoded(), pkcs8Key.getEncoded());

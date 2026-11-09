@@ -1,3 +1,28 @@
+/*
+ * Copyright (c) 2015, 2024, Oracle and/or its affiliates. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License version 2 only, as
+ * published by the Free Software Foundation.  Oracle designates this
+ * particular file as subject to the "Classpath" exception as provided
+ * by Oracle in the LICENSE file that accompanied this code.
+ *
+ * This code is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * version 2 for more details (a copy is included in the LICENSE file that
+ * accompanied this code).
+ *
+ * You should have received a copy of the GNU General Public License version
+ * 2 along with this work; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ *
+ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
+ * or visit www.oracle.com if you need additional information or have any
+ * questions.
+ */
+
 package com.tencent.kona.sun.security.ssl;
 
 import javax.net.ssl.SSLEngine;
@@ -12,8 +37,11 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.security.PublicKey;
 import java.security.cert.CertPathValidatorException;
+import java.security.cert.CertPathValidatorException.BasicReason;
 import java.security.cert.CertificateEncodingException;
 import java.security.cert.CertificateException;
+import java.security.cert.CertificateExpiredException;
+import java.security.cert.CertificateNotYetValidException;
 import java.security.cert.CertificateFactory;
 import java.security.cert.CertificateParsingException;
 import java.security.cert.X509Certificate;
@@ -29,18 +57,22 @@ import java.util.Locale;
 import com.tencent.kona.pkix.PKIXInsts;
 import com.tencent.kona.pkix.PKIXUtils;
 import com.tencent.kona.ssl.SSLUtils;
+import com.tencent.kona.sun.security.ssl.SSLHandshake.HandshakeMessage;
+import com.tencent.kona.sun.security.ssl.TLCPAuthentication.TLCPCredentials;
+import com.tencent.kona.sun.security.ssl.TLCPAuthentication.TLCPPossession;
+import com.tencent.kona.sun.security.validator.ValidatorException;
 
 final class TLCPCertificate {
 
     enum CertListFormat {
 
         // sign_cert | enc_cert | ca_list
-        SIGN_ENC_CA("SIGN|ENC|CA"),  // BabaSSL preference, default
+        SIGN_ENC_CA("SIGN|ENC|CA"),  // Tongsuo preference, default
 
         // sign_cert | ca_list | enc_cert
         SIGN_CA_ENC("SIGN|CA|ENC");  // TASSL preference
 
-        String format;
+        private final String format;
 
         CertListFormat(String format) {
             this.format = format;
@@ -61,7 +93,7 @@ final class TLCPCertificate {
     static final CertListFormat DEF_CERT_LIST_FORMAT = CertListFormat.format(
             SSLUtils.getPropCertListFormat());
 
-    private static final class TLCPCertificateMessage extends SSLHandshake.HandshakeMessage {
+    private static final class TLCPCertificateMessage extends HandshakeMessage {
 
         private final List<byte[]> encodedCertChain;
 
@@ -101,13 +133,17 @@ final class TLCPCertificate {
                     byte[] encodedCert = Record.getBytes24(m);
                     listLen -= (3 + encodedCert.length);
                     encodedCerts.add(encodedCert);
-                    if (encodedCerts.size() > SSLConfiguration.maxCertificateChainLength) {
+                    int maxAllowedChainLength = handshakeContext.sslConfig.isClientMode ?
+                            SSLConfiguration.maxInboundServerCertChainLen :
+                            SSLConfiguration.maxInboundClientCertChainLen;
+
+                    if (encodedCerts.size() > maxAllowedChainLength) {
                         throw new SSLProtocolException(
                                 "The certificate chain length ("
-                                        + encodedCerts.size()
-                                        + ") exceeds the maximum allowed length ("
-                                        + SSLConfiguration.maxCertificateChainLength
-                                        + ")");
+                                + encodedCerts.size()
+                                + ") exceeds the maximum allowed length ("
+                                + maxAllowedChainLength
+                                + ")");
                     }
 
                 }
@@ -194,7 +230,7 @@ final class TLCPCertificate {
 
         @Override
         public byte[] produce(ConnectionContext context,
-                              SSLHandshake.HandshakeMessage message) throws IOException {
+                HandshakeMessage message) throws IOException {
             // The producing happens in handshake context only.
             HandshakeContext hc = (HandshakeContext)context;
             if (hc.sslConfig.isClientMode) {
@@ -207,11 +243,11 @@ final class TLCPCertificate {
         }
 
         private byte[] onProduceCertificate(ServerHandshakeContext shc,
-                                            SSLHandshake.HandshakeMessage message) throws IOException {
-            TLCPAuthentication.TLCPPossession tlcpPossession = null;
+                HandshakeMessage message) throws IOException {
+            TLCPPossession tlcpPossession = null;
             for (SSLPossession possession : shc.handshakePossessions) {
-                if (possession instanceof TLCPAuthentication.TLCPPossession) {
-                    tlcpPossession = (TLCPAuthentication.TLCPPossession)possession;
+                if (possession instanceof TLCPPossession) {
+                    tlcpPossession = (TLCPPossession)possession;
                     break;
                 }
             }
@@ -224,11 +260,9 @@ final class TLCPCertificate {
             shc.handshakeSession.setLocalPrivateKey(
                     tlcpPossession.popSignPrivateKey);
 
-            X509Certificate[] certs = mergeCertChains(
-                    tlcpPossession.popSignCerts, tlcpPossession.popEncCerts);
-            shc.handshakeSession.setLocalCertificates(certs);
+            shc.handshakeSession.setLocalCertificates(tlcpPossession.popCerts);
             TLCPCertificateMessage cm =
-                    new TLCPCertificateMessage(shc, certs);
+                    new TLCPCertificateMessage(shc, tlcpPossession.popCerts);
             if (SSLLogger.isOn && SSLLogger.isOn("ssl,handshake")) {
                 SSLLogger.fine(
                         "Produced server Certificate handshake message", cm);
@@ -243,12 +277,12 @@ final class TLCPCertificate {
         }
 
         private byte[] onProduceCertificate(ClientHandshakeContext chc,
-                                            SSLHandshake.HandshakeMessage message)
+                                            HandshakeMessage message)
                 throws IOException {
-            TLCPAuthentication.TLCPPossession tlcpPossession = null;
+            TLCPPossession tlcpPossession = null;
             for (SSLPossession possession : chc.handshakePossessions) {
-                if (possession instanceof TLCPAuthentication.TLCPPossession) {
-                    tlcpPossession = (TLCPAuthentication.TLCPPossession)possession;
+                if (possession instanceof TLCPPossession) {
+                    tlcpPossession = (TLCPPossession)possession;
                     break;
                 }
             }
@@ -265,7 +299,7 @@ final class TLCPCertificate {
                                         "use empty Certificate message instead");
                     }
 
-                    tlcpPossession = new TLCPAuthentication.TLCPPossession(
+                    tlcpPossession = new TLCPPossession(
                             null, new X509Certificate[0],
                             null, new X509Certificate[0]);
                 } else {
@@ -282,15 +316,13 @@ final class TLCPCertificate {
 
             chc.handshakeSession.setLocalPrivateKey(
                     tlcpPossession.popSignPrivateKey);
-            X509Certificate[] certs = mergeCertChains(
-                    tlcpPossession.popSignCerts, tlcpPossession.popEncCerts);
-            if (certs != null && certs.length != 0) {
-                chc.handshakeSession.setLocalCertificates(certs);
+            if (tlcpPossession.popCerts != null && tlcpPossession.popCerts.length != 0) {
+                chc.handshakeSession.setLocalCertificates(tlcpPossession.popCerts);
             } else {
                 chc.handshakeSession.setLocalCertificates(null);
             }
             TLCPCertificateMessage cm =
-                    new TLCPCertificateMessage(chc, certs);
+                    new TLCPCertificateMessage(chc, tlcpPossession.popCerts);
             if (SSLLogger.isOn && SSLLogger.isOn("ssl,handshake")) {
                 SSLLogger.fine(
                         "Produced client Certificate handshake message", cm);
@@ -303,33 +335,6 @@ final class TLCPCertificate {
             // The handshake message has been delivered.
             return null;
         }
-    }
-
-    // Merge the sign cert chain and enc cert chain to a single chain.
-    private static X509Certificate[] mergeCertChains(
-            X509Certificate[] signCertChain, X509Certificate[] encCertChain) {
-        if (signCertChain == null || signCertChain.length == 0
-                || encCertChain == null || encCertChain.length == 0) {
-            return new X509Certificate[0];
-        }
-
-        X509Certificate[] mergedCerts
-                = new X509Certificate[signCertChain.length + 1];
-
-        if (DEF_CERT_LIST_FORMAT == CertListFormat.SIGN_CA_ENC) {
-            System.arraycopy(signCertChain, 0, mergedCerts, 0,
-                    signCertChain.length);
-            mergedCerts[mergedCerts.length - 1] = encCertChain[0];
-        } else {
-            mergedCerts[0] = signCertChain[0];
-            mergedCerts[1] = encCertChain[0];
-            if (signCertChain.length > 1) {
-                System.arraycopy(signCertChain, 1, mergedCerts, 2,
-                        signCertChain.length - 1);
-            }
-        }
-
-        return mergedCerts;
     }
 
     static final class TLCPCertificateConsumer implements SSLConsumer {
@@ -376,7 +381,7 @@ final class TLCPCertificate {
                         ClientAuthType.CLIENT_AUTH_REQUESTED) {
                     // unexpected or require client authentication
                     throw shc.conContext.fatal(Alert.BAD_CERTIFICATE,
-                            "Empty server certificate chain");
+                            "Empty client certificate chain");
                 } else {
                     return;
                 }
@@ -393,15 +398,16 @@ final class TLCPCertificate {
                 }
             } catch (CertificateException ce) {
                 throw shc.conContext.fatal(Alert.BAD_CERTIFICATE,
-                        "Failed to parse server certificates", ce);
+                        "Failed to parse client certificates", ce);
             }
 
-            checkClientCerts(shc, x509Certs);
+            TLCPCredentials credentials = createCredentials(x509Certs, shc);
+            checkClientCerts(shc, x509Certs, credentials);
 
             //
             // update
             //
-            shc.handshakeCredentials.add(createCredentials(x509Certs, shc));
+            shc.handshakeCredentials.add(credentials);
             shc.handshakeSession.setPeerCertificates(x509Certs);
         }
 
@@ -455,49 +461,53 @@ final class TLCPCertificate {
                 }
             }
 
-            // ask the trust manager to verify the chain
-            if (chc.staplingActive) {
-                // Defer the certificate check until after we've received the
-                // CertificateStatus message.  If that message doesn't come in
-                // immediately following this message we will execute the
-                // check from CertificateStatus' absent handler.
-                chc.deferredCerts = x509Certs;
-            } else {
-                // We're not doing stapling, so perform the check right now
-                checkServerCerts(chc, x509Certs);
-            }
+            // The TLCP certificate message carries both the sign certificate
+            // and the enc certificate. Build the credentials first so that
+            // the derived sign chain and enc certificate are available to
+            // the trust manager.
+            TLCPCredentials credentials = createCredentials(x509Certs, chc);
+
+            // TLCP 1.1 does not negotiate status_request, so OCSP stapling is
+            // not supported and the certificates are always checked here.
+            checkServerCerts(chc, x509Certs, credentials);
 
             //
             // update
             //
-            chc.handshakeCredentials.add(createCredentials(x509Certs, chc));
+            chc.handshakeCredentials.add(credentials);
             chc.handshakeSession.setPeerCertificates(x509Certs);
         }
 
         // Assume the cert list contains at least one certificate,
         // and the structure is either of:
-        // 1. sign_cert | enc_cert | sign_cert_CA_list (BabaSSL's preference)
+        // 1. sign_cert | enc_cert | sign_cert_CA_list (Tongsuo's preference)
         // 2. sign_cert | sign_cert_CA_list | enc_cert (TASSL's preference)
         //
         // sign_cert and enc_cert are issued by the same CA.
-        private static TLCPAuthentication.TLCPCredentials createCredentials(
+        private static TLCPCredentials createCredentials(
                 X509Certificate[] certs, HandshakeContext hc) throws SSLException {
             X509Certificate signCert = null;
             X509Certificate encCert = null;
             X509Certificate[] signCertChain = null;
             X509Certificate[] encCertChain = null;
 
-            if (certs.length == 1) {
-                signCert = certs[0];
-                encCert = certs[0];
-                signCertChain = new X509Certificate[] { signCert };
-                encCertChain = new X509Certificate[] { encCert };
-            } else if (certs.length == 2) {
+            boolean compat = SSLUtils.getPropTlcpDualCertCompat();
+
+            // A TLCP certificate message must always carry both a sign
+            // certificate and an enc certificate, regardless of compat mode.
+            // A single certificate serving both roles is never accepted.
+            if (certs.length < 2) {
+                throw hc.conContext.fatal(Alert.BAD_CERTIFICATE,
+                        "The TLCP certificate message must contain both a " +
+                        "sign certificate and an enc certificate");
+            }
+
+            if (certs.length == 2) {
                 signCert = certs[0];
                 encCert = certs[1];
                 signCertChain = new X509Certificate[] { signCert };
                 encCertChain = new X509Certificate[] { encCert };
-            } else if (certs.length > 2) {
+            } else { // certs.length > 2
                 CertListFormat format = null;
                 if (PKIXUtils.isCA(certs[certs.length - 1])) {
                     format = CertListFormat.SIGN_ENC_CA;
@@ -528,20 +538,62 @@ final class TLCPCertificate {
                 }
             }
 
-            // Check sign cert
-            if (!PKIXUtils.isSignCert(signCert)) {
+            // The sign and enc certificates must always be two distinct keys,
+            // so that a single certificate cannot serve both roles even in
+            // compat mode.
+            if (PKIXUtils.hasSamePublicKey(signCert, encCert)) {
                 throw hc.conContext.fatal(Alert.BAD_CERTIFICATE,
-                        "The sign cert doesn't contain key usage digitalSignature");
+                        "The sign cert and enc cert must be two distinct keys");
             }
 
-            // Check enc cert
-            if (!PKIXUtils.isEncCert(encCert)) {
-                throw hc.conContext.fatal(Alert.BAD_CERTIFICATE,
-                        "The enc cert doesn't contain key usages in " +
-                        "keyEncipherment, dataEncipherment and keyAgreement.");
+            if (compat) {
+                // Legacy lenient, position-based keyUsage role checks.
+                if (!PKIXUtils.isSignCert(signCert)) {
+                    throw hc.conContext.fatal(Alert.BAD_CERTIFICATE,
+                            "The sign cert doesn't contain key usage digitalSignature");
+                }
+                if (!PKIXUtils.isEncCert(encCert)) {
+                    throw hc.conContext.fatal(Alert.BAD_CERTIFICATE,
+                            "The enc cert doesn't contain key usages in " +
+                            "keyEncipherment, dataEncipherment and keyAgreement.");
+                }
+            } else {
+                // Strict TLCP double-certificate pairing. The single source of
+                // truth is PKIXUtils.checkTlcpDualCertPair; map its result to a
+                // distinguishable fatal alert.
+                // Only the built-in trust managers get the new non-CA rule;
+                // a custom trust manager keeps the previous behavior.
+                if (hc.sslContext.getX509TrustManager()
+                            instanceof X509TrustManagerImpl
+                        && (PKIXUtils.isCA(signCert)
+                            || PKIXUtils.isCA(encCert))) {
+                    throw hc.conContext.fatal(Alert.BAD_CERTIFICATE,
+                            "The TLCP sign and enc certificates must not be CA certificates");
+                }
+
+                switch (PKIXUtils.checkTlcpDualCertPair(signCert, encCert)) {
+                    case SIGN_KEY_USAGE:
+                        throw hc.conContext.fatal(Alert.BAD_CERTIFICATE,
+                                "The sign cert must assert the digitalSignature " +
+                                "key usage only (no encryption key usage)");
+                    case ENC_KEY_USAGE:
+                        throw hc.conContext.fatal(Alert.BAD_CERTIFICATE,
+                                "The enc cert must assert a keyEncipherment, " +
+                                "dataEncipherment or keyAgreement key usage only " +
+                                "(no signature key usage)");
+                    case SAME_KEY:
+                        throw hc.conContext.fatal(Alert.BAD_CERTIFICATE,
+                                "The sign cert and enc cert must be two distinct keys");
+                    case DIFFERENT_IDENTITY:
+                        throw hc.conContext.fatal(Alert.BAD_CERTIFICATE,
+                                "The sign cert and enc cert must represent the " +
+                                "same identity");
+                    case OK:
+                        break;
+                }
             }
 
-            return new TLCPAuthentication.TLCPCredentials(
+            return new TLCPCredentials(
                     signCert.getPublicKey(), signCertChain,
                     encCert.getPublicKey(), encCertChain);
         }
@@ -668,13 +720,16 @@ final class TLCPCertificate {
          *
          * @param certs an array of {@code X509Certificate} objects presented
          *      by the server in the ServerCertificate message.
+         * @param credentials the sign/enc certificates derived from certs
          *
          * @throws IOException if a failure occurs during validation or
          *      the trust manager associated with the {@code SSLContext} is not
          *      an {@code X509ExtendedTrustManager}.
          */
         static void checkServerCerts(ClientHandshakeContext chc,
-                                     X509Certificate[] certs) throws IOException {
+                                     X509Certificate[] certs,
+                                     TLCPCredentials credentials)
+                throws IOException {
 
             X509TrustManager tm = chc.sslContext.getX509TrustManager();
 
@@ -690,38 +745,46 @@ final class TLCPCertificate {
                 keyExchangeString = chc.negotiatedCipherSuite.keyExchange.name;
             }
 
+            X509Certificate[] signTrusted;
             try {
-                if (tm instanceof X509ExtendedTrustManager) {
-                    if (chc.conContext.transport instanceof SSLEngine) {
-                        SSLEngine engine = (SSLEngine)chc.conContext.transport;
-                        ((X509ExtendedTrustManager)tm).checkServerTrusted(
-                                certs.clone(),
-                                keyExchangeString,
-                                engine);
-                    } else {
-                        SSLSocket socket = (SSLSocket)chc.conContext.transport;
-                        ((X509ExtendedTrustManager)tm).checkServerTrusted(
-                                certs.clone(),
-                                keyExchangeString,
-                                socket);
-                    }
-                } else {
+                if (!(tm instanceof X509ExtendedTrustManager)) {
                     // Unlikely to happen, because we have wrapped the old
                     // X509TrustManager with the new X509ExtendedTrustManager.
                     throw new CertificateException(
                             "Improper X509TrustManager implementation");
                 }
 
-                // Once the server certificate chain has been validated, set
-                // the certificate chain in the TLS session.
-                chc.handshakeSession.setPeerCertificates(certs);
+                X509ExtendedTrustManager xtm = (X509ExtendedTrustManager)tm;
+                if (xtm instanceof X509TrustManagerImpl) {
+                    X509TrustManagerImpl impl = (X509TrustManagerImpl)xtm;
+                    signTrusted = impl.validateServerChain(
+                            signChainInput(impl, certs, credentials),
+                            keyExchangeString, chc.conContext.transport);
+                } else if (chc.conContext.transport instanceof SSLEngine) {
+                    SSLEngine engine = (SSLEngine)chc.conContext.transport;
+                    xtm.checkServerTrusted(
+                            certs.clone(), keyExchangeString, engine);
+                    signTrusted = null;
+                } else {
+                    SSLSocket socket = (SSLSocket)chc.conContext.transport;
+                    xtm.checkServerTrusted(
+                            certs.clone(), keyExchangeString, socket);
+                    signTrusted = null;
+                }
+
+                checkEncCert(chc, tm, signTrusted, credentials);
             } catch (CertificateException ce) {
                 throw chc.conContext.fatal(getCertificateAlert(chc, ce), ce);
             }
+
+            // Once the server certificate chain has been validated, set
+            // the certificate chain in the TLS session.
+            chc.handshakeSession.setPeerCertificates(certs);
         }
 
         private static void checkClientCerts(ServerHandshakeContext shc,
-                                             X509Certificate[] certs) throws IOException {
+                X509Certificate[] certs, TLCPCredentials credentials)
+                throws IOException {
             X509TrustManager tm = shc.sslContext.getX509TrustManager();
 
             // find out the types of client authentication used
@@ -740,29 +803,128 @@ final class TLCPCertificate {
                     authType = "UNKNOWN";
             }
 
+            X509Certificate[] signTrusted;
             try {
-                if (tm instanceof X509ExtendedTrustManager) {
-                    if (shc.conContext.transport instanceof SSLEngine) {
-                        SSLEngine engine = (SSLEngine)shc.conContext.transport;
-                        ((X509ExtendedTrustManager)tm).checkClientTrusted(
-                                certs.clone(),
-                                authType,
-                                engine);
-                    } else {
-                        SSLSocket socket = (SSLSocket)shc.conContext.transport;
-                        ((X509ExtendedTrustManager)tm).checkClientTrusted(
-                                certs.clone(),
-                                authType,
-                                socket);
-                    }
-                } else {
+                if (!(tm instanceof X509ExtendedTrustManager)) {
                     // Unlikely to happen, because we have wrapped the old
                     // X509TrustManager with the new X509ExtendedTrustManager.
                     throw new CertificateException(
                             "Improper X509TrustManager implementation");
                 }
+
+                X509ExtendedTrustManager xtm = (X509ExtendedTrustManager)tm;
+                if (xtm instanceof X509TrustManagerImpl) {
+                    X509TrustManagerImpl impl = (X509TrustManagerImpl)xtm;
+                    signTrusted = impl.validateClientChain(
+                            signChainInput(impl, certs, credentials),
+                            authType, shc.conContext.transport);
+                } else if (shc.conContext.transport instanceof SSLEngine) {
+                    SSLEngine engine = (SSLEngine)shc.conContext.transport;
+                    xtm.checkClientTrusted(certs.clone(), authType, engine);
+                    signTrusted = null;
+                } else {
+                    SSLSocket socket = (SSLSocket)shc.conContext.transport;
+                    xtm.checkClientTrusted(certs.clone(), authType, socket);
+                    signTrusted = null;
+                }
+
+                checkEncCert(shc, tm, signTrusted, credentials);
             } catch (CertificateException ce) {
                 throw shc.conContext.fatal(Alert.CERTIFICATE_UNKNOWN, ce);
+            }
+        }
+
+        // The sign chain input depends on the validator type. PKIXValidator
+        // selects between direct path validation and path building based on
+        // the position of the certificates, so it keeps the original list.
+        // SimpleValidator has no path building and needs the ordered
+        // [sign, CA...] chain.
+        private static X509Certificate[] signChainInput(
+                X509TrustManagerImpl impl, X509Certificate[] certs,
+                TLCPCredentials credentials) {
+            if (SSLUtils.getPropTlcpDualCertCompat()) {
+                return certs;
+            }
+
+            return impl.usesSimpleValidator() ?
+                    credentials.popSignCerts : certs;
+        }
+
+        // Validate the encryption certificate against the CA path that has
+        // already been selected and validated for the sign certificate. Only
+        // built-in trust managers are handled; a custom trust manager only
+        // validates the sign chain.
+        private static void checkEncCert(HandshakeContext hc,
+                X509TrustManager tm, X509Certificate[] signTrusted,
+                TLCPCredentials credentials)
+                throws CertificateException, SSLException {
+            if (!(tm instanceof X509TrustManagerImpl)) {
+                if (SSLLogger.isOn && SSLLogger.isOn("ssl,handshake")) {
+                    SSLLogger.fine(
+                            "Skip TLCP enc certificate verification " +
+                            "with a custom trust manager");
+                }
+                return;
+            }
+
+            if (SSLUtils.getPropTlcpDualCertCompat()) {
+                return;
+            }
+
+            X509Certificate signCert = credentials.popSignCert;
+            X509Certificate encCert = credentials.popEncCert;
+            X509Certificate[] encTrusted;
+
+            if (signTrusted.length < 2) {
+                // The sign certificate is directly trusted: it is itself
+                // the trust anchor, so no CA path is available for the
+                // encryption certificate.
+                throw hc.conContext.fatal(Alert.BAD_CERTIFICATE,
+                        "The TLCP sign certificate must not be a trust anchor");
+            }
+
+            X509Certificate issuer = signTrusted[1];
+            if (!encCert.getIssuerX500Principal().equals(
+                        signCert.getIssuerX500Principal())
+                    || !encCert.getIssuerX500Principal().equals(
+                        issuer.getSubjectX500Principal())) {
+                throw hc.conContext.fatal(Alert.BAD_CERTIFICATE,
+                        "The TLCP sign and enc certificates must be issued " +
+                        "by the same CA");
+            }
+
+            X509TrustManagerImpl impl = (X509TrustManagerImpl)tm;
+            if (hc.sslConfig.isClientMode) {
+                encTrusted = impl.validateEncPath(signTrusted, encCert, false,
+                        hc.conContext.transport);
+            } else {
+                encTrusted = impl.validateEncPath(signTrusted, encCert, true,
+                        hc.conContext.transport);
+            }
+
+            if (encTrusted.length < 2) {
+                throw hc.conContext.fatal(Alert.BAD_CERTIFICATE,
+                        "The TLCP enc certificate must not be a trust anchor");
+            }
+
+            // PKIXValidator removes the anchor from the given path and picks
+            // an anchor again from all the configured ones, so the anchor of
+            // the sign path is not guaranteed to be kept. Require that the
+            // enc certificate is verified by the same direct issuer key.
+            byte[] signIssuerKey = signTrusted[1].getPublicKey().getEncoded();
+            byte[] encIssuerKey = encTrusted[1].getPublicKey().getEncoded();
+            if (signIssuerKey == null || encIssuerKey == null
+                    || !java.util.Arrays.equals(signIssuerKey, encIssuerKey)
+                    || !signTrusted[1].getSubjectX500Principal().equals(
+                            encTrusted[1].getSubjectX500Principal())) {
+                throw hc.conContext.fatal(Alert.BAD_CERTIFICATE,
+                        "The TLCP sign and enc certificates must be issued " +
+                        "by the same CA key");
+            }
+
+            if (SSLLogger.isOn && SSLLogger.isOn("ssl,handshake")) {
+                SSLLogger.fine(
+                        "Verified TLCP enc certificate", encCert);
             }
         }
 
@@ -770,6 +932,11 @@ final class TLCPCertificate {
          * When a failure happens during certificate checking from an
          * {@link X509TrustManager}, determine what TLS alert description
          * to use.
+         *
+         * <p>TLCP does not support OCSP stapling, so the stapling specific
+         * alerts are not used. The exception forms differ between
+         * PKIXValidator and SimpleValidator, so the whole cause chain is
+         * inspected.
          *
          * @param cexc The exception thrown by the {@link X509TrustManager}
          *
@@ -781,27 +948,43 @@ final class TLCPCertificate {
             // set the alert description value
             Alert alert = Alert.CERTIFICATE_UNKNOWN;
 
-            Throwable baseCause = cexc.getCause();
-            if (baseCause instanceof CertPathValidatorException) {
-                CertPathValidatorException cpve =
-                        (CertPathValidatorException)baseCause;
-                CertPathValidatorException.Reason reason = cpve.getReason();
-                if (reason == CertPathValidatorException.BasicReason.REVOKED) {
-                    alert = chc.staplingActive ?
-                            Alert.BAD_CERT_STATUS_RESPONSE :
-                            Alert.CERTIFICATE_REVOKED;
-                } else if (
-                        reason == CertPathValidatorException.BasicReason.UNDETERMINED_REVOCATION_STATUS) {
-                    alert = chc.staplingActive ?
-                            Alert.BAD_CERT_STATUS_RESPONSE :
-                            Alert.CERTIFICATE_UNKNOWN;
-                } else if (reason == CertPathValidatorException.BasicReason.ALGORITHM_CONSTRAINED) {
-                    alert = Alert.UNSUPPORTED_CERTIFICATE;
-                } else if (reason == CertPathValidatorException.BasicReason.EXPIRED) {
-                    alert = Alert.CERTIFICATE_EXPIRED;
-                } else if (reason == CertPathValidatorException.BasicReason.INVALID_SIGNATURE ||
-                        reason == CertPathValidatorException.BasicReason.NOT_YET_VALID) {
-                    alert = Alert.BAD_CERTIFICATE;
+            for (Throwable baseCause = cexc; baseCause != null;
+                    baseCause = baseCause.getCause()) {
+                if (baseCause instanceof CertPathValidatorException) {
+                    CertPathValidatorException.Reason reason =
+                            ((CertPathValidatorException)baseCause).getReason();
+                    if (reason == BasicReason.REVOKED) {
+                        return Alert.CERTIFICATE_REVOKED;
+                    } else if (reason ==
+                            BasicReason.UNDETERMINED_REVOCATION_STATUS) {
+                        return Alert.CERTIFICATE_UNKNOWN;
+                    } else if (reason == BasicReason.ALGORITHM_CONSTRAINED) {
+                        return Alert.UNSUPPORTED_CERTIFICATE;
+                    } else if (reason == BasicReason.EXPIRED) {
+                        return Alert.CERTIFICATE_EXPIRED;
+                    } else if (reason == BasicReason.INVALID_SIGNATURE ||
+                            reason == BasicReason.NOT_YET_VALID) {
+                        return Alert.BAD_CERTIFICATE;
+                    }
+                } else if (baseCause instanceof CertificateExpiredException) {
+                    return Alert.CERTIFICATE_EXPIRED;
+                } else if (baseCause instanceof
+                        CertificateNotYetValidException) {
+                    return Alert.BAD_CERTIFICATE;
+                } else if (baseCause instanceof ValidatorException) {
+                    Object errorType =
+                            ((ValidatorException)baseCause).getErrorType();
+                    if (errorType == ValidatorException.T_CERT_EXPIRED) {
+                        return Alert.CERTIFICATE_EXPIRED;
+                    } else if (errorType ==
+                            ValidatorException.T_ALGORITHM_DISABLED) {
+                        return Alert.UNSUPPORTED_CERTIFICATE;
+                    } else if (errorType ==
+                            ValidatorException.T_SIGNATURE_ERROR) {
+                        return Alert.BAD_CERTIFICATE;
+                    } else if (errorType != null) {
+                        return Alert.CERTIFICATE_UNKNOWN;
+                    }
                 }
             }
 

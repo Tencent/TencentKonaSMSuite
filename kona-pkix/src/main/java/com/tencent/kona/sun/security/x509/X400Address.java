@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2000, 2022, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2000, 2023, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -339,12 +339,6 @@ public class X400Address implements GeneralNameInterface {
     DerValue derValue;
 
     /**
-     * Create the X400Address object from the specified byte array
-     *
-     * @param value value of the name as a byte array
-     */
-
-    /**
      * Create the X400Address object from the passed encoded Der value.
      *
      * @param derValue the encoded DER X400Address.
@@ -393,7 +387,8 @@ public class X400Address implements GeneralNameInterface {
      * @throws UnsupportedOperationException if name is same type, but comparison operations are
      *          not supported for this name type.
      */
-    public int constrains(GeneralNameInterface inputName) throws UnsupportedOperationException {
+    public int constrains(GeneralNameInterface inputName)
+            throws UnsupportedOperationException {
         int constraintType;
         if (inputName == null)
             constraintType = NAME_DIFF_TYPE;

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2015, 2022, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2015, 2025, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -40,6 +40,9 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.Locale;
 
+import com.tencent.kona.sun.security.ssl.SSLHandshake.HandshakeMessage;
+import com.tencent.kona.sun.security.ssl.SupportedVersionsExtension.CHSupportedVersionsSpec;
+
 /**
  * Pack of the ClientHello handshake message.
  */
@@ -65,7 +68,7 @@ final class ClientHello {
      *
      * See RFC 5264/4346/2246/6347 for the specifications.
      */
-    static final class ClientHelloMessage extends SSLHandshake.HandshakeMessage {
+    static final class ClientHelloMessage extends HandshakeMessage {
         private final boolean       isDTLS;
 
         final int                   clientVersion;
@@ -214,8 +217,6 @@ final class ClientHello {
                 // ignore cookie
                 hos.putBytes16(getEncodedCipherSuites());
                 hos.putBytes8(compressionMethod);
-                extensions.send(hos);       // In TLS 1.3, use of certain
-                                            // extensions is mandatory.
             } catch (IOException ioe) {
                 // unlikely
             }
@@ -676,7 +677,7 @@ final class ClientHello {
         //     HelloVerifyRequest               (DTLS 1.0/1.2)
         @Override
         public byte[] produce(ConnectionContext context,
-                SSLHandshake.HandshakeMessage message) throws IOException {
+                HandshakeMessage message) throws IOException {
             // The producing happens in client side only.
             ClientHandshakeContext chc = (ClientHandshakeContext)context;
 
@@ -811,8 +812,8 @@ final class ClientHello {
             clientHello.extensions.consumeOnLoad(context, extTypes);
 
             ProtocolVersion negotiatedProtocol;
-            SupportedVersionsExtension.CHSupportedVersionsSpec svs =
-                    (SupportedVersionsExtension.CHSupportedVersionsSpec)context.handshakeExtensions.get(
+            CHSupportedVersionsSpec svs =
+                    (CHSupportedVersionsSpec)context.handshakeExtensions.get(
                             SSLExtension.CH_SUPPORTED_VERSIONS);
             if (svs != null) {
                 negotiatedProtocol =
@@ -827,6 +828,10 @@ final class ClientHello {
                     "Negotiated protocol version: " + negotiatedProtocol.name);
             }
 
+            // Protocol version is negotiated, update locally supportedAdd commentMore actions
+            // signature schemes according to the protocol being used.
+            SignatureScheme.updateHandshakeLocalSupportedAlgs(context);
+
             // Consume the handshake message for the specific protocol version.
             if (negotiatedProtocol.isDTLS) {
                 if (negotiatedProtocol.useTLS13PlusSpec()) {
@@ -835,9 +840,7 @@ final class ClientHello {
                     d12HandshakeConsumer.consume(context, clientHello);
                 }
             } else {
-                if (negotiatedProtocol.isTLCP11()) {
-                    TLCPClientHello.tlcpHandshakeConsumer.consume(context, clientHello);
-                } else if (negotiatedProtocol.useTLS13PlusSpec()) {
+                if (negotiatedProtocol.useTLS13PlusSpec()) {
                     t13HandshakeConsumer.consume(context, clientHello);
                 } else {
                     t12HandshakeConsumer.consume(context, clientHello);
@@ -905,8 +908,8 @@ final class ClientHello {
             throw context.conContext.fatal(Alert.PROTOCOL_VERSION,
                 "The client supported protocol versions " + Arrays.toString(
                     ProtocolVersion.toStringArray(clientSupportedVersions)) +
-                " are not accepted by server preferences " +
-                context.activeProtocols);
+                " are not accepted by server preferences " + Arrays.toString(
+                ProtocolVersion.toStringArray(context.activeProtocols)));
         }
     }
 
@@ -923,7 +926,7 @@ final class ClientHello {
 
         @Override
         public void consume(ConnectionContext context,
-                SSLHandshake.HandshakeMessage message) throws IOException {
+                HandshakeMessage message) throws IOException {
             // The consuming happens in server side only.
             ServerHandshakeContext shc = (ServerHandshakeContext)context;
             ClientHelloMessage clientHello = (ClientHelloMessage)message;
@@ -1125,7 +1128,7 @@ final class ClientHello {
 
         @Override
         public void consume(ConnectionContext context,
-                SSLHandshake.HandshakeMessage message) throws IOException {
+                HandshakeMessage message) throws IOException {
             // The consuming happens in server side only.
             ServerHandshakeContext shc = (ServerHandshakeContext)context;
             ClientHelloMessage clientHello = (ClientHelloMessage)message;
@@ -1263,7 +1266,7 @@ final class ClientHello {
 
         @Override
         public void consume(ConnectionContext context,
-                SSLHandshake.HandshakeMessage message) throws IOException {
+                HandshakeMessage message) throws IOException {
             // The consuming happens in server side only.
             ServerHandshakeContext shc = (ServerHandshakeContext)context;
             ClientHelloMessage clientHello = (ClientHelloMessage)message;
@@ -1427,6 +1430,9 @@ final class ClientHello {
             shc.handshakeProducers.put(SSLHandshake.SERVER_HELLO.id,
                     SSLHandshake.SERVER_HELLO);
 
+            // Reset the ClientHello non-zero offset fragment allowance
+            shc.acceptCliHelloFragments = false;
+
             //
             // produce
             //
@@ -1466,7 +1472,7 @@ final class ClientHello {
 
         @Override
         public void consume(ConnectionContext context,
-                SSLHandshake.HandshakeMessage message) throws IOException {
+                HandshakeMessage message) throws IOException {
             throw new UnsupportedOperationException("Not supported yet.");
         }
     }

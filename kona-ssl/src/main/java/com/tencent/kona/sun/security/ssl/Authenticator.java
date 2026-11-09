@@ -34,6 +34,8 @@ import java.util.Arrays;
 import javax.crypto.Mac;
 import javax.crypto.SecretKey;
 
+import com.tencent.kona.sun.security.ssl.CipherSuite.MacAlg;
+
 /**
  * This class represents an SSL/TLS/DTLS message authentication token,
  * which encapsulates a sequence number and ensures that attempts to
@@ -60,11 +62,9 @@ abstract class Authenticator {
                 return new DTLS10Authenticator(protocolVersion);
             }
         } else {
-            if (protocolVersion.isTLCP11()) {
-                return new TLCPAuthenticator.TLCP11Authenticator(protocolVersion);
-            } else if (protocolVersion.useTLS13PlusSpec()) {
+             if (protocolVersion.useTLS13PlusSpec()) {
                 return new TLS13Authenticator(protocolVersion);
-            } else if (protocolVersion.useTLS10PlusSpec()) {
+            } else if (protocolVersion.useTLS10PlusSpec() || protocolVersion.isTLCP11()) {
                 return new TLS10Authenticator(protocolVersion);
             } else {
                 return new SSL30Authenticator();
@@ -74,7 +74,7 @@ abstract class Authenticator {
 
     @SuppressWarnings({"unchecked"})
     static <T extends Authenticator & MAC> T
-         valueOf(ProtocolVersion protocolVersion, CipherSuite.MacAlg macAlg,
+         valueOf(ProtocolVersion protocolVersion, MacAlg macAlg,
                  SecretKey key) throws NoSuchAlgorithmException,
                         InvalidKeyException {
         if (protocolVersion.isDTLS) {
@@ -84,11 +84,9 @@ abstract class Authenticator {
                 return (T)(new DTLS10Mac(protocolVersion, macAlg, key));
             }
         } else {
-            if (protocolVersion.isTLCP11()) {
-                return (T)(new TLCPAuthenticator.TLCP11Mac(protocolVersion, macAlg, key));
-            } else if (protocolVersion.useTLS13PlusSpec()) {
+            if (protocolVersion.useTLS13PlusSpec()) {
                 throw new RuntimeException("No MacAlg used in TLS 1.3");
-            } else if (protocolVersion.useTLS10PlusSpec()) {
+            } else if (protocolVersion.useTLS10PlusSpec() || protocolVersion.isTLCP11()) {
                 return (T)(new TLS10Mac(protocolVersion, macAlg, key));
             } else {
                 return (T)(new SSL30Mac(protocolVersion, macAlg, key));
@@ -409,7 +407,7 @@ abstract class Authenticator {
     }
 
     interface MAC {
-        CipherSuite.MacAlg macAlg();
+        MacAlg macAlg();
 
         /**
          * Compute and returns the MAC for the remaining data
@@ -452,17 +450,17 @@ abstract class Authenticator {
 
     class MacImpl implements MAC {
         // internal identifier for the MAC algorithm
-        final CipherSuite.MacAlg macAlg;
+        final MacAlg macAlg;
 
         // JCE Mac object
         private final Mac mac;
 
         MacImpl() {
-            macAlg = CipherSuite.MacAlg.M_NULL;
+            macAlg = MacAlg.M_NULL;
             mac = null;
         }
 
-        MacImpl(ProtocolVersion protocolVersion, CipherSuite.MacAlg macAlg,
+        MacImpl(ProtocolVersion protocolVersion, MacAlg macAlg,
                 SecretKey key) throws NoSuchAlgorithmException,
                         InvalidKeyException {
             if (macAlg == null) {
@@ -486,7 +484,7 @@ abstract class Authenticator {
                     algorithm = "HmacSHA384";    // TLS 1.2+
                     break;
                 case M_SM3:
-                    algorithm = "SM3HMac";       // TLS 1.2
+                    algorithm = "SM3HMac";       // TLS 1.2+
                     break;
                 default:
                     throw new RuntimeException("Unknown MacAlg " + macAlg);
@@ -499,7 +497,7 @@ abstract class Authenticator {
         }
 
         @Override
-        public CipherSuite.MacAlg macAlg() {
+        public MacAlg macAlg() {
             return macAlg;
         }
 
@@ -533,7 +531,7 @@ abstract class Authenticator {
         }
 
         @Override
-        public CipherSuite.MacAlg macAlg() {
+        public MacAlg macAlg() {
             return macImpl.macAlg;
         }
 
@@ -549,14 +547,14 @@ abstract class Authenticator {
             class SSL30Mac extends SSL30Authenticator implements MAC {
         private final MacImpl macImpl;
         public SSL30Mac(ProtocolVersion protocolVersion,
-                        CipherSuite.MacAlg macAlg, SecretKey key) throws NoSuchAlgorithmException,
-                        InvalidKeyException {
+                MacAlg macAlg, SecretKey key) throws NoSuchAlgorithmException,
+                InvalidKeyException {
             super();
             this.macImpl = new MacImpl(protocolVersion, macAlg, key);
         }
 
         @Override
-        public CipherSuite.MacAlg macAlg() {
+        public MacAlg macAlg() {
             return macImpl.macAlg;
         }
 
@@ -572,14 +570,14 @@ abstract class Authenticator {
             class TLS10Mac extends TLS10Authenticator implements MAC {
         private final MacImpl macImpl;
         public TLS10Mac(ProtocolVersion protocolVersion,
-                        CipherSuite.MacAlg macAlg, SecretKey key) throws NoSuchAlgorithmException,
-                        InvalidKeyException {
+                MacAlg macAlg, SecretKey key) throws NoSuchAlgorithmException,
+                InvalidKeyException {
             super(protocolVersion);
             this.macImpl = new MacImpl(protocolVersion, macAlg, key);
         }
 
         @Override
-        public CipherSuite.MacAlg macAlg() {
+        public MacAlg macAlg() {
             return macImpl.macAlg;
         }
 
@@ -600,7 +598,7 @@ abstract class Authenticator {
         }
 
         @Override
-        public CipherSuite.MacAlg macAlg() {
+        public MacAlg macAlg() {
             return macImpl.macAlg;
         }
 
@@ -616,14 +614,14 @@ abstract class Authenticator {
             extends DTLS10Authenticator implements MAC {
         private final MacImpl macImpl;
         public DTLS10Mac(ProtocolVersion protocolVersion,
-                         CipherSuite.MacAlg macAlg, SecretKey key) throws NoSuchAlgorithmException,
-                        InvalidKeyException {
+                MacAlg macAlg, SecretKey key) throws NoSuchAlgorithmException,
+                InvalidKeyException {
             super(protocolVersion);
             this.macImpl = new MacImpl(protocolVersion, macAlg, key);
         }
 
         @Override
-        public CipherSuite.MacAlg macAlg() {
+        public MacAlg macAlg() {
             return macImpl.macAlg;
         }
 

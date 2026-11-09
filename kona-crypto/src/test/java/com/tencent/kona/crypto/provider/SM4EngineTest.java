@@ -1,3 +1,22 @@
+/*
+ * Copyright (C) 2022, 2023, Tencent. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License version 2 only, as
+ * published by the Free Software Foundation.
+ *
+ * This code is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * version 2 for more details (a copy is included in the LICENSE file that
+ * accompanied this code).
+ *
+ * You should have received a copy of the GNU General Public License version
+ * 2 along with this work; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
 package com.tencent.kona.crypto.provider;
 
 import org.junit.jupiter.api.Assertions;
@@ -56,7 +75,7 @@ public class SM4EngineTest {
     public void testEncryptMillionTimes() {
         SM4Engine engine = new SM4Engine(KEY, true);
         byte[] ciphertext = new byte[16];
-        engine.processBlock( PLAINTEXT, 0, ciphertext, 0);
+        engine.processBlock(PLAINTEXT, 0, ciphertext, 0);
         for (int i = 1; i < 1_000_000; i++) {
             engine.processBlock(ciphertext, 0, ciphertext, 0);
         }

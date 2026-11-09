@@ -29,7 +29,6 @@ import java.io.IOException;
 import java.util.AbstractMap.SimpleImmutableEntry;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -281,7 +280,7 @@ final class SSLKeyExchange implements SSLKeyAgreementGenerator,
 
     private static class TLCPKeyExSM2E {
         private static final SSLKeyExchange KE = new SSLKeyExchange(
-                Arrays.asList(TLCPAuthentication.SM2E), TLCPKeyAgreement.SM2E);
+                Arrays.asList(TLCPAuthentication.SM2), TLCPKeyAgreement.SM2E);
     }
 
     private static class SSLKeyExRSA {

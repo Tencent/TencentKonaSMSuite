@@ -1,3 +1,23 @@
+/*
+ * Copyright (C) 2022, 2023, Tencent. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation. Tencent designates
+ * this particular file as subject to the "Classpath" exception as provided
+ * in the LICENSE file that accompanied this code.
+ *
+ * This code is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License version 2 for more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program; if not, write to the Free Software Foundation, Inc.,
+ * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
 package com.tencent.kona.crypto.provider;
 
 import com.tencent.kona.crypto.spec.SM2ParameterSpec;
@@ -8,25 +28,33 @@ import java.security.interfaces.ECPrivateKey;
 import java.security.spec.ECParameterSpec;
 import java.util.Arrays;
 
-public class SM2PrivateKey implements ECPrivateKey {
+public final class SM2PrivateKey implements ECPrivateKey {
 
     private static final long serialVersionUID = 8891019868158427133L;
 
     private final BigInteger keyS;
-    private final byte[] key;
+    private final byte[] encoded;
 
     public SM2PrivateKey(byte[] key) {
-        CryptoUtils.checkKey(key);
+        if (key == null || key.length == 0) {
+            throw new IllegalArgumentException("Missing encoded private key");
+        }
 
-        keyS = CryptoUtils.toBigInt(key);
-        this.key = CryptoUtils.priKey(keyS);
+        if (key.length != 32 && !(key.length == 33 && key[0] == 0)) {
+            throw new IllegalArgumentException("Private key must be 32-bytes");
+        }
+
+        keyS = new BigInteger(1, key);
+        this.encoded = CryptoUtils.priKey(keyS);
     }
 
     public SM2PrivateKey(BigInteger keyS) {
-        CryptoUtils.checkKey(keyS);
+        if (keyS == null) {
+            throw new IllegalArgumentException("Missing private key");
+        }
 
+        encoded = CryptoUtils.priKey(keyS);
         this.keyS = keyS;
-        key = CryptoUtils.priKey(keyS);
     }
 
     public SM2PrivateKey(ECPrivateKey ecPrivateKey) {
@@ -45,7 +73,7 @@ public class SM2PrivateKey implements ECPrivateKey {
 
     @Override
     public byte[] getEncoded() {
-        return key.clone();
+        return encoded.clone();
     }
 
     @Override
@@ -67,11 +95,11 @@ public class SM2PrivateKey implements ECPrivateKey {
             return false;
         }
         SM2PrivateKey that = (SM2PrivateKey) o;
-        return Arrays.equals(key, that.key);
+        return Arrays.equals(encoded, that.encoded);
     }
 
     @Override
     public int hashCode() {
-        return Arrays.hashCode(key);
+        return Arrays.hashCode(encoded);
     }
 }

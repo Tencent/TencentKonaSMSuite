@@ -23,10 +23,14 @@
 
 package com.tencent.kona.ssl.interop;
 
+import com.tencent.kona.crypto.CryptoUtils;
 import com.tencent.kona.ssl.TestUtils;
 
+import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.TrustManagerFactory;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.security.KeyStore;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
@@ -48,6 +52,12 @@ public class JdkProcClient extends AbstractClient {
             props.put(JdkProcUtils.PROP_SEC_PROPS_FILE,
                     builder.getSecPropsFile().toString());
         }
+
+        props.put(JdkProcUtils.PROP_PROVIDER, builder.getProvider().name);
+
+        props.put(JdkProcUtils.PROP_KEYSTORE_TYPE, builder.getKeystoreType());
+        props.put(JdkProcUtils.PROP_TRUST_MANAGER_ALGO, builder.getTrustManagerAlgo());
+        props.put(JdkProcUtils.PROP_KEY_MANAGER_ALGO, builder.getKeyManagerAlgo());
 
         if (builder.getCertTuple() != null) {
             props.put(JdkProcUtils.PROP_TRUSTED_CERTS,
@@ -102,6 +112,7 @@ public class JdkProcClient extends AbstractClient {
 
         if (Utilities.DEBUG) {
             props.put("com.tencent.kona.ssl.debug", "all");
+            props.put("javax.net.debug", "all");
         }
 
         props.putAll(builder.getAllProps());
@@ -110,6 +121,12 @@ public class JdkProcClient extends AbstractClient {
     public static class Builder extends AbstractClient.Builder {
 
         private Jdk jdk = Jdk.DEFAULT;
+
+        private Provider provider = Provider.KONA;
+
+        private String keystoreType = KeyStore.getDefaultType();
+        private String trustManagerAlgo = TrustManagerFactory.getDefaultAlgorithm();
+        private String keyManagerAlgo = KeyManagerFactory.getDefaultAlgorithm();
 
         private Path secPropsFile;
 
@@ -131,6 +148,42 @@ public class JdkProcClient extends AbstractClient {
             return this;
         }
 
+        public Provider getProvider() {
+            return provider;
+        }
+
+        public Builder setProvider(Provider provider) {
+            this.provider = provider;
+            return this;
+        }
+
+        public String getKeystoreType() {
+            return keystoreType;
+        }
+
+        public Builder setKeystoreType(String keystoreType) {
+            this.keystoreType = keystoreType;
+            return this;
+        }
+
+        public String getTrustManagerAlgo() {
+            return trustManagerAlgo;
+        }
+
+        public Builder setTrustManagerAlgo(String trustManagerAlgo) {
+            this.trustManagerAlgo = trustManagerAlgo;
+            return this;
+        }
+
+        public String getKeyManagerAlgo() {
+            return keyManagerAlgo;
+        }
+
+        public Builder setKeyManagerAlgo(String keyManagerAlgo) {
+            this.keyManagerAlgo = keyManagerAlgo;
+            return this;
+        }
+
         @Override
         public JdkProcClient build() {
             return new JdkProcClient(this);
@@ -146,6 +199,7 @@ public class JdkProcClient extends AbstractClient {
     public void connect(String host, int port) throws IOException {
         props.put(JdkProcUtils.PROP_HOST, host);
         props.put(JdkProcUtils.PROP_PORT, port + "");
+        props.put(JdkProcUtils.PROP_DEFAULT_CRYPTO, CryptoUtils.defaultCrypto());
 
         process = JdkProcUtils.java(jdk, Collections.emptyList(), getClass(),
                 props, getLogPath());
@@ -167,7 +221,15 @@ public class JdkProcClient extends AbstractClient {
     }
 
     public static void main(String[] args) throws Exception {
-        TestUtils.addProviders();
+        String providerStr = System.getProperty(
+                JdkProcUtils.PROP_PROVIDER, Provider.KONA.name);
+        if (Provider.KONA.name.equals(providerStr)) {
+            TestUtils.addProviders();
+        }
+
+        String keystoreStr = System.getProperty(JdkProcUtils.PROP_KEYSTORE_TYPE);
+        String trustManagerAlgoStr = System.getProperty(JdkProcUtils.PROP_TRUST_MANAGER_ALGO);
+        String keyManagerAlgoStr = System.getProperty(JdkProcUtils.PROP_KEY_MANAGER_ALGO);
 
         String trustedCertsStr = System.getProperty(JdkProcUtils.PROP_TRUSTED_CERTS);
         String eeCertsStr = System.getProperty(JdkProcUtils.PROP_EE_CERTS);
@@ -186,6 +248,12 @@ public class JdkProcClient extends AbstractClient {
         String readResponseStr = System.getProperty(JdkProcUtils.PROP_READ_RESPONSE);
 
         JdkClient.Builder builder = new JdkClient.Builder();
+        builder.setProvider(Provider.provider(providerStr));
+
+        builder.setKeystoreType(keystoreStr);
+        builder.setTrustManagerAlgo(trustManagerAlgoStr);
+        builder.setKeyManagerAlgo(keyManagerAlgoStr);
+
         builder.setCertTuple(JdkProcUtils.createCertTuple(
                 trustedCertsStr, eeCertsStr));
         builder.setContextProtocol(

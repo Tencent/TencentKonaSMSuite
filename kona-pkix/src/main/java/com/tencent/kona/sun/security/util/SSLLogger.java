@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2018, 2022, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2018, 2023, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -26,6 +26,7 @@
 package com.tencent.kona.sun.security.util;
 
 import com.tencent.kona.sun.security.action.GetPropertyAction;
+import com.tencent.kona.sun.security.util.Debug;
 import com.tencent.kona.sun.security.x509.CertificateExtensions;
 import com.tencent.kona.sun.security.x509.X509CertImpl;
 import com.tencent.kona.sun.security.x509.X509CertInfo;
@@ -63,7 +64,8 @@ public class SSLLogger {
     public static final boolean isOn;
 
     static {
-        String p = GetPropertyAction.privilegedGetProperty("com.tencent.kona.ssl.debug");
+        String p = GetPropertyAction.privilegedGetProperty(
+                "com.tencent.kona.ssl.debug");
         if (p != null) {
             if (p.isEmpty()) {
                 property = "";
@@ -142,8 +144,10 @@ public class SSLLogger {
         if (property.contains("all")) {
             return true;
         } else {
-            int offset = property.indexOf("ssl");
-            if (offset != -1 && property.indexOf("sslctx", offset) != -1) {
+            // remove first occurrence of "sslctx" sinceAdd commentMore actions
+            // it interferes with search for "ssl"
+            String modified = property.replaceFirst("sslctx", "");
+            if (modified.contains("ssl")) {
                 // don't enable data and plaintext options by default
                 if (!(option.equals("data")
                         || option.equals("packet")
@@ -475,8 +479,7 @@ public class SSLLogger {
                 if (certExts == null) {
                     Object[] certFields = {
                             x509.getVersion(),
-                            Utilities.toHexString(
-                                    x509.getSerialNumber().toByteArray()),
+                            Debug.toString(x509.getSerialNumber()),
                             x509.getSigAlgName(),
                             x509.getIssuerX500Principal().toString(),
                             dateFormat.get().format(x509.getNotBefore()),
@@ -500,8 +503,7 @@ public class SSLLogger {
                     }
                     Object[] certFields = {
                             x509.getVersion(),
-                            Utilities.toHexString(
-                                    x509.getSerialNumber().toByteArray()),
+                            Debug.toString(x509.getSerialNumber()),
                             x509.getSigAlgName(),
                             x509.getIssuerX500Principal().toString(),
                             dateFormat.get().format(x509.getNotBefore()),

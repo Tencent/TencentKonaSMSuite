@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2018, 2022, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2018, 2025, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -38,7 +38,7 @@ enum SSLExtension implements SSLStringizer {
     // Extensions defined in RFC 6066 (TLS Extensions: Extension Definitions)
     CH_SERVER_NAME          (0x0000,  "server_name",
                                 SSLHandshake.CLIENT_HELLO,
-                                ProtocolVersion.addTLCP(ProtocolVersion.PROTOCOLS_TO_13),
+                                ProtocolVersion.PROTOCOLS_TO_13_TLCP11,
                                 ServerNameExtension.chNetworkProducer,
                                 ServerNameExtension.chOnLoadConsumer,
                                 null,
@@ -47,7 +47,7 @@ enum SSLExtension implements SSLStringizer {
                                 ServerNameExtension.chStringizer),
     SH_SERVER_NAME          (0x0000, "server_name",
                                 SSLHandshake.SERVER_HELLO,
-                                ProtocolVersion.addTLCP(ProtocolVersion.PROTOCOLS_TO_12),
+                                ProtocolVersion.PROTOCOLS_TO_12_TLCP11,
                                 ServerNameExtension.shNetworkProducer,
                                 ServerNameExtension.shOnLoadConsumer,
                                 null,
@@ -143,7 +143,7 @@ enum SSLExtension implements SSLStringizer {
                                 SupportedGroupsExtension.chOnLoadConsumer,
                                 null,
                                 null,
-                                SupportedGroupsExtension.chOnTradAbsence,
+                                SupportedGroupsExtension.chOnTradeAbsence,
                                 SupportedGroupsExtension.sgsStringizer),
     EE_SUPPORTED_GROUPS     (0x000A, "supported_groups",
                                 SSLHandshake.ENCRYPTED_EXTENSIONS,
@@ -181,12 +181,12 @@ enum SSLExtension implements SSLStringizer {
     USE_SRTP                (0x000E, "use_srtp"),
 
     // Extensions defined in RFC 6520 (TLS and DTLS Heartbeat Extension)
-    HEARTBEAT               (0x000E, "heartbeat"),
+    HEARTBEAT               (0x000F, "heartbeat"),
 
     // Extensions defined in RFC 7301 (TLS Application-Layer Protocol Negotiation Extension)
     CH_ALPN                 (0x0010, "application_layer_protocol_negotiation",
                                 SSLHandshake.CLIENT_HELLO,
-                                ProtocolVersion.addTLCP(ProtocolVersion.PROTOCOLS_TO_13),
+                                ProtocolVersion.PROTOCOLS_TO_13_TLCP11,
                                 AlpnExtension.chNetworkProducer,
                                 AlpnExtension.chOnLoadConsumer,
                                 AlpnExtension.chOnLoadAbsence,
@@ -195,7 +195,7 @@ enum SSLExtension implements SSLStringizer {
                                 AlpnExtension.alpnStringizer),
     SH_ALPN                 (0x0010, "application_layer_protocol_negotiation",
                                 SSLHandshake.SERVER_HELLO,
-                                ProtocolVersion.addTLCP(ProtocolVersion.PROTOCOLS_TO_12),
+                                ProtocolVersion.PROTOCOLS_TO_12_TLCP11,
                                 AlpnExtension.shNetworkProducer,
                                 AlpnExtension.shOnLoadConsumer,
                                 AlpnExtension.shOnLoadAbsence,
@@ -274,7 +274,7 @@ enum SSLExtension implements SSLStringizer {
     // Extensions defined in RFC 5077 (TLS Session Resumption without Server-Side State)
     CH_SESSION_TICKET       (0x0023, "session_ticket",
             SSLHandshake.CLIENT_HELLO,
-            ProtocolVersion.addTLCP(ProtocolVersion.PROTOCOLS_10_12),
+            ProtocolVersion.PROTOCOLS_10_12_TLCP11,
             SessionTicketExtension.chNetworkProducer,
             SessionTicketExtension.chOnLoadConsumer,
             null,
@@ -284,7 +284,7 @@ enum SSLExtension implements SSLStringizer {
             //null),
     SH_SESSION_TICKET       (0x0023, "session_ticket",
             SSLHandshake.SERVER_HELLO,
-            ProtocolVersion.addTLCP(ProtocolVersion.PROTOCOLS_10_12),
+            ProtocolVersion.PROTOCOLS_10_12_TLCP11,
             SessionTicketExtension.shNetworkProducer,
             SessionTicketExtension.shOnLoadConsumer,
             null,
@@ -406,7 +406,7 @@ enum SSLExtension implements SSLStringizer {
                                 CertificateAuthoritiesExtension.ssStringizer),
 
     OID_FILTERS             (0x0030, "oid_filters"),
-    POST_HANDSHAKE_AUTH     (0x0030, "post_handshake_auth"),
+    POST_HANDSHAKE_AUTH     (0x0031, "post_handshake_auth"),
 
     CH_SIGNATURE_ALGORITHMS_CERT (0x0032, "signature_algorithms_cert",
                                 SSLHandshake.CLIENT_HELLO,
@@ -434,7 +434,7 @@ enum SSLExtension implements SSLStringizer {
                                 KeyShareExtension.chOnLoadConsumer,
                                 null,
                                 null,
-                                KeyShareExtension.chOnTradAbsence,
+                                KeyShareExtension.chOnTradeAbsence,
                                 KeyShareExtension.chStringizer),
     SH_KEY_SHARE            (0x0033, "key_share",
                                 SSLHandshake.SERVER_HELLO,
@@ -487,7 +487,7 @@ enum SSLExtension implements SSLStringizer {
                                 PreSharedKeyExtension.chOnLoadConsumer,
                                 PreSharedKeyExtension.chOnLoadAbsence,
                                 PreSharedKeyExtension.chOnTradeConsumer,
-                                PreSharedKeyExtension.chOnTradAbsence,
+                                PreSharedKeyExtension.chOnTradeAbsence,
                                 PreSharedKeyExtension.chStringizer),
     SH_PRE_SHARED_KEY       (0x0029, "pre_shared_key",
                                 SSLHandshake.SERVER_HELLO,

@@ -1,18 +1,25 @@
+/*
+ * Copyright (C) 2022, 2026, Tencent. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License version 2 only, as
+ * published by the Free Software Foundation.
+ *
+ * This code is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * version 2 for more details (a copy is included in the LICENSE file that
+ * accompanied this code).
+ *
+ * You should have received a copy of the GNU General Public License version
+ * 2 along with this work; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
 package com.tencent.kona.ssl.tlcp;
 
-import com.tencent.kona.ssl.interop.CertTuple;
-import com.tencent.kona.ssl.interop.CipherSuite;
-import com.tencent.kona.ssl.interop.Client;
-import com.tencent.kona.ssl.interop.ClientAuth;
-import com.tencent.kona.ssl.interop.ContextProtocol;
-import com.tencent.kona.ssl.interop.FileCert;
-import com.tencent.kona.ssl.interop.JdkClient;
-import com.tencent.kona.ssl.interop.JdkProcServer;
-import com.tencent.kona.ssl.interop.Protocol;
-import com.tencent.kona.ssl.interop.Server;
-import com.tencent.kona.ssl.interop.ServerCaller;
-import com.tencent.kona.ssl.interop.SmCertTuple;
-import com.tencent.kona.ssl.interop.Utilities;
+import com.tencent.kona.ssl.interop.*;
 import com.tencent.kona.ssl.TestUtils;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
@@ -20,6 +27,7 @@ import org.junit.jupiter.api.Test;
 
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLHandshakeException;
 import java.io.IOException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -61,34 +69,41 @@ public class JdkServerJdkClientTest {
     }
 
     @Test
-    public void testConnectWithSingleCert() throws Exception {
-        testConnectWithSingleCert(ClientAuth.NONE);
+    public void testSingleCertRejectedEvenInCompat() throws Exception {
+        testSingleCertRejected(ClientAuth.NONE);
     }
 
     @Test
-    public void testConnectWithSingleCertAndClientAuth() throws Exception {
-        testConnectWithSingleCert(ClientAuth.REQUIRED);
+    public void testSingleCertRejectedEvenInCompatWithClientAuth() throws Exception {
+        testSingleCertRejected(ClientAuth.REQUIRED);
     }
 
-    private void testConnectWithSingleCert(ClientAuth clientAuth) throws Exception {
-        connect(TlcpUtils.CA_CERT,
-                TlcpUtils.SERVER_CERT, null,
-                TlcpUtils.CLIENT_CERT, null,
-                TlcpUtils.INTCA_CERT,
-                CipherSuite.TLCP_ECC_SM4_CBC_SM3,
-                clientAuth);
-        connect(TlcpUtils.CA_CERT,
-                TlcpUtils.SERVER_CERT, null,
-                TlcpUtils.CLIENT_CERT, null,
-                TlcpUtils.INTCA_CERT,
-                CipherSuite.TLCP_ECC_SM4_GCM_SM3,
-                clientAuth);
+    // A single certificate serving both roles must be rejected even with the
+    // dual-cert compat property enabled (connect() propagates the compat flag
+    // to the forked server when the enc cert is null).
+    private void testSingleCertRejected(ClientAuth clientAuth) throws Exception {
+        TlcpUtils.withDualCertCompat(() -> {
+            Assertions.assertThrows(Exception.class, () ->
+                    connect(TlcpUtils.CA_CERT,
+                            TlcpUtils.SERVER_CERT, null,
+                            TlcpUtils.CLIENT_CERT, null,
+                            TlcpUtils.INTCA_CERT,
+                            CipherSuite.TLCP_ECC_SM4_CBC_SM3,
+                            clientAuth));
+            Assertions.assertThrows(Exception.class, () ->
+                    connect(TlcpUtils.CA_CERT,
+                            TlcpUtils.SERVER_CERT, null,
+                            TlcpUtils.CLIENT_CERT, null,
+                            TlcpUtils.INTCA_CERT,
+                            CipherSuite.TLCP_ECC_SM4_GCM_SM3,
+                            clientAuth));
+        });
     }
 
     @Test
     public void testFailedConnect() {
         // No enc cert
-        TestUtils.checkThrowable(SSLException.class,
+        Assertions.assertThrows(SSLException.class,
                 () -> connect(
                         TlcpUtils.CA_CERT,
                         TlcpUtils.SERVER_SIGN_CERT, TlcpUtils.SERVER_SIGN_CERT,
@@ -98,7 +113,7 @@ public class JdkServerJdkClientTest {
                         ClientAuth.NONE));
 
         // No sign cert
-        TestUtils.checkThrowable(SSLException.class,
+        Assertions.assertThrows(SSLException.class,
                 () -> connect(
                         TlcpUtils.CA_CERT,
                         TlcpUtils.SERVER_ENC_CERT, TlcpUtils.SERVER_ENC_CERT,
@@ -164,6 +179,13 @@ public class JdkServerJdkClientTest {
         serverBuilder.setCertTuple(serverCertTuple);
         serverBuilder.setClientAuth(clientAuth);
         serverBuilder.addProp("com.tencent.kona.ssl.certListFormat", "SIGN|CA|ENC");
+        if (serverEncCert == null) {
+            // A single certificate serving both roles is a legacy, compat-only
+            // form; propagate the flag to the forked server JVM (the in-process
+            // client is covered by TlcpUtils.withDualCertCompat).
+            serverBuilder.addProp(
+                    "com.tencent.kona.ssl.tlcpDualCertCompat", "true");
+        }
         serverBuilder.setMessage("Server");
 
         try (Server server = serverBuilder.build()) {
@@ -187,19 +209,40 @@ public class JdkServerJdkClientTest {
         testALPN(CipherSuite.TLCP_ECC_SM4_GCM_SM3, ClientAuth.REQUIRED);
     }
 
+    @Test
+    public void testALPNFail() throws Exception {
+        Assertions.assertThrows(
+                SSLHandshakeException.class,
+                () -> testALPN(CipherSuite.TLCP_ECC_SM4_CBC_SM3,
+                        ClientAuth.REQUIRED, true));
+    }
+
     private void testALPN(CipherSuite clientCipherSuite, ClientAuth clientAuth)
             throws Exception {
+        testALPN(clientCipherSuite, clientAuth, false);
+    }
+
+    private void testALPN(CipherSuite clientCipherSuite, ClientAuth clientAuth,
+            boolean expectedFail) throws Exception {
         SmCertTuple serverCertTuple = new SmCertTuple(
-                TlcpUtils.INTCA_CERT, TlcpUtils.SERVER_SIGN_CERT, TlcpUtils.SERVER_ENC_CERT, TlcpUtils.INTCA_CERT);
+                TlcpUtils.CA_CERT,
+                TlcpUtils.SERVER_SIGN_CERT, TlcpUtils.SERVER_ENC_CERT,
+                TlcpUtils.INTCA_CERT);
         SmCertTuple clientCertTuple = new SmCertTuple(
-                TlcpUtils.INTCA_CERT, TlcpUtils.CLIENT_SIGN_CERT, TlcpUtils.CLIENT_ENC_CERT, TlcpUtils.INTCA_CERT);
+                TlcpUtils.CA_CERT,
+                TlcpUtils.CLIENT_SIGN_CERT, TlcpUtils.CLIENT_ENC_CERT,
+                TlcpUtils.INTCA_CERT);
 
         ExecutorService executor = Executors.newFixedThreadPool(1);
 
         JdkProcServer.Builder serverBuilder = new JdkProcServer.Builder();
         serverBuilder.setContextProtocol(ContextProtocol.TLCP11);
         serverBuilder.setCertTuple(serverCertTuple);
-        serverBuilder.setAppProtocols("HTTP/1.1", "h2");
+        if (!expectedFail) {
+            serverBuilder.setAppProtocols("HTTP/1.1", "h2");
+        } else {
+            serverBuilder.setAppProtocols("HTTP/1.1");
+        }
         serverBuilder.setClientAuth(clientAuth);
         serverBuilder.setMessage("Server");
 
@@ -227,19 +270,40 @@ public class JdkServerJdkClientTest {
         testSNI(CipherSuite.TLCP_ECC_SM4_GCM_SM3, ClientAuth.REQUIRED);
     }
 
+    @Test
+    public void testSNIFailed() throws Exception {
+        Assertions.assertThrows(
+                SSLHandshakeException.class,
+                () -> testSNI(CipherSuite.TLCP_ECC_SM4_CBC_SM3,
+                        ClientAuth.REQUIRED, true));
+    }
+
     private void testSNI(CipherSuite clientCipherSuite, ClientAuth clientAuth)
             throws Exception {
+        testSNI(clientCipherSuite, clientAuth, false);
+    }
+
+    private void testSNI(CipherSuite clientCipherSuite, ClientAuth clientAuth,
+            boolean expectedFail) throws Exception {
         SmCertTuple serverCertTuple = new SmCertTuple(
-                TlcpUtils.INTCA_CERT, TlcpUtils.SERVER_SIGN_CERT, TlcpUtils.SERVER_ENC_CERT, TlcpUtils.INTCA_CERT);
+                TlcpUtils.CA_CERT,
+                TlcpUtils.SERVER_SIGN_CERT, TlcpUtils.SERVER_ENC_CERT,
+                TlcpUtils.INTCA_CERT);
         SmCertTuple clientCertTuple = new SmCertTuple(
-                TlcpUtils.INTCA_CERT, TlcpUtils.SERVER_SIGN_CERT, TlcpUtils.SERVER_ENC_CERT, TlcpUtils.INTCA_CERT);
+                TlcpUtils.CA_CERT,
+                TlcpUtils.SERVER_SIGN_CERT, TlcpUtils.SERVER_ENC_CERT,
+                TlcpUtils.INTCA_CERT);
 
         ExecutorService executor = Executors.newFixedThreadPool(1);
 
         JdkProcServer.Builder serverBuilder = new JdkProcServer.Builder();
         serverBuilder.setContextProtocol(ContextProtocol.TLCP11);
         serverBuilder.setCertTuple(serverCertTuple);
-        serverBuilder.setServerNames("www.example.com");
+        if (!expectedFail) {
+            serverBuilder.setServerNames("www.example.com");
+        } else {
+            serverBuilder.setServerNames("www.example1.com");
+        }
         serverBuilder.setClientAuth(clientAuth);
         serverBuilder.setMessage("Server");
 
@@ -266,14 +330,14 @@ public class JdkServerJdkClientTest {
 
     private void testResumption(ClientAuth clientAuth) throws Exception {
         resumeSession(
-                TlcpUtils.INTCA_CERT,
+                TlcpUtils.CA_CERT,
                 TlcpUtils.SERVER_SIGN_CERT, TlcpUtils.SERVER_ENC_CERT,
                 TlcpUtils.CLIENT_SIGN_CERT, TlcpUtils.CLIENT_ENC_CERT,
                 TlcpUtils.INTCA_CERT,
                 CipherSuite.TLCP_ECC_SM4_CBC_SM3,
                 clientAuth);
         resumeSession(
-                TlcpUtils.INTCA_CERT,
+                TlcpUtils.CA_CERT,
                 TlcpUtils.SERVER_SIGN_CERT, TlcpUtils.SERVER_ENC_CERT,
                 TlcpUtils.CLIENT_SIGN_CERT, TlcpUtils.CLIENT_ENC_CERT,
                 TlcpUtils.INTCA_CERT,

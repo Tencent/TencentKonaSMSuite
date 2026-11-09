@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1997, 2022, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1997, 2024, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -134,7 +134,7 @@ public class X509CRLImpl extends X509CRL implements DerEncoder {
          * @exception CRLException on parsing/construction errors.
          */
         public TBSCertList(X500Name issuer, Date thisDate, Date nextDate,
-                           X509CRLEntry[] badCerts)
+                X509CRLEntry[] badCerts)
                 throws CRLException
         {
             this.issuer = issuer;
@@ -170,7 +170,7 @@ public class X509CRLImpl extends X509CRL implements DerEncoder {
          * @exception CRLException on parsing/construction errors.
          */
         public TBSCertList(X500Name issuer, Date thisDate, Date nextDate,
-                           X509CRLEntry[] badCerts, CRLExtensions crlExts)
+                X509CRLEntry[] badCerts, CRLExtensions crlExts)
                 throws CRLException
         {
             this(issuer, thisDate, nextDate, badCerts);
@@ -241,8 +241,7 @@ public class X509CRLImpl extends X509CRL implements DerEncoder {
 
             // revokedCertificates (optional)
             nextByte = (byte)derStrm.peekByte();
-            if ((nextByte == DerValue.tag_SequenceOf)
-                    && (! ((nextByte & 0x0c0) == 0x080))) {
+            if ((nextByte == DerValue.tag_SequenceOf)) {
                 DerValue[] badCerts = derStrm.getSequence(4);
 
                 X500Principal crlIssuer = getIssuerX500Principal();
@@ -287,14 +286,22 @@ public class X509CRLImpl extends X509CRL implements DerEncoder {
          *   prevCertIssuer if it does not exist
          */
         private X500Principal getCertIssuer(X509CRLEntryImpl entry,
-                                            X500Principal prevCertIssuer) {
+                X500Principal prevCertIssuer) throws CRLException {
 
             CertificateIssuerExtension ciExt =
                     entry.getCertificateIssuerExtension();
             if (ciExt != null) {
                 GeneralNames names = ciExt.getNames();
-                X500Name issuerDN = (X500Name) names.get(0).getName();
-                return issuerDN.asX500Principal();
+                Iterator<GeneralName> itr = names.iterator();
+                while (itr.hasNext()) {
+                    GeneralNameInterface name = itr.next().getName();
+                    if (name instanceof X500Name) {
+                        X500Name issuerDN = (X500Name)name;
+                        return issuerDN.asX500Principal();
+                    }
+                }
+                throw new CRLException("Parsing error: CertificateIssuer "
+                        + "field does not contain an X.500 DN");
             } else {
                 return prevCertIssuer;
             }
@@ -365,7 +372,7 @@ public class X509CRLImpl extends X509CRL implements DerEncoder {
      * {@link #newSigned}.
      */
     public X509CRLImpl(TBSCertList info, AlgorithmId sigAlgId, byte[] signature,
-                       byte[] tbsCertList, byte[] signedCRL) {
+            byte[] tbsCertList, byte[] signedCRL) {
         this.info = info;
         this.sigAlgId = sigAlgId;
         this.signature = signature;
@@ -580,7 +587,8 @@ public class X509CRLImpl extends X509CRL implements DerEncoder {
      * @exception SignatureException on signature errors.
      * @exception CRLException if any mandatory data was omitted.
      */
-    public static X509CRLImpl newSigned(TBSCertList info, PrivateKey key, String algorithm)
+    public static X509CRLImpl newSigned(TBSCertList info, PrivateKey key,
+            String algorithm)
             throws CRLException, NoSuchAlgorithmException, InvalidKeyException,
                    NoSuchProviderException, SignatureException {
         return newSigned(info, key, algorithm, null);
@@ -601,7 +609,8 @@ public class X509CRLImpl extends X509CRL implements DerEncoder {
      * @exception SignatureException on signature errors.
      * @exception CRLException if any mandatory data was omitted.
      */
-    public static X509CRLImpl newSigned(TBSCertList info, PrivateKey key, String algorithm, String provider)
+    public static X509CRLImpl newSigned(TBSCertList info, PrivateKey key,
+            String algorithm, String provider)
             throws CRLException, NoSuchAlgorithmException, InvalidKeyException,
                    NoSuchProviderException, SignatureException {
         Signature sigEngine = SignatureUtil.fromKey(algorithm, key, provider);
@@ -1298,6 +1307,7 @@ public class X509CRLImpl extends X509CRL implements DerEncoder {
          * @param o the other object to compare with
          * @return true if equal, false otherwise
          */
+        @Override
         public boolean equals(Object o) {
             if (o == this) {
                 return true;
@@ -1313,16 +1323,13 @@ public class X509CRLImpl extends X509CRL implements DerEncoder {
         }
 
         /**
-         * Returns a hash code value for this X509IssuerSerial.
-         *
-         * @return the hash code value
+         * {@return a hash code value for this X509IssuerSerial}
          */
+        @Override
         public int hashCode() {
             int h = hashcode;
             if (h == 0) {
-                h = 17;
-                h = 37*h + issuer.hashCode();
-                h = 37*h + serial.hashCode();
+                h = Objects.hash(issuer, serial);
                 if (h != 0) {
                     hashcode = h;
                 }

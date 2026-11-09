@@ -1,3 +1,23 @@
+/*
+ * Copyright (C) 2022, 2023, Tencent. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation. Tencent designates
+ * this particular file as subject to the "Classpath" exception as provided
+ * in the LICENSE file that accompanied this code.
+ *
+ * This code is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License version 2 for more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program; if not, write to the Free Software Foundation, Inc.,
+ * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
 package com.tencent.kona.crypto.util;
 
 import com.tencent.kona.sun.security.util.DerInputStream;
@@ -15,7 +35,7 @@ import static com.tencent.kona.crypto.CryptoUtils.*;
  * SM2 ciphertext wrapper used to convert a ciphertext in one format,
  * say ASN.1 DER C1C3C2, to another encoding format, like raw C1C2C3.
  */
-public class SM2Ciphertext {
+public final class SM2Ciphertext {
 
     private static final byte UNCOMPRESSED = 0x04;
 
@@ -124,8 +144,7 @@ public class SM2Ciphertext {
     private final byte[] digest;
     private final byte[] ciphertext;
 
-    public SM2Ciphertext(Builder builder)
-            throws IOException {
+    public SM2Ciphertext(Builder builder) throws IOException {
         if (builder.format == Format.DER_C1C3C2
                 || builder.format == Format.DER_C1C2C3) {
             DerInputStream derIn = new DerInputStream(builder.encodedCiphertext);
@@ -151,6 +170,13 @@ public class SM2Ciphertext {
         } else if (builder.format == Format.RAW_C1C3C2
                 || builder.format == Format.RAW_C1C2C3) {
             byte[] encodedCiphertext = builder.encodedCiphertext;
+
+            // The public point key must start with 0x04
+            // indicating the format is uncompressed.
+            if (encodedCiphertext[0] != 0x04) {
+                throw new IOException("For RAW_C1C3C2 and RAW_C1C2C3 formats, "
+                        + "the ciphertext must start with 04");
+            }
 
             builder.coordX(copy(encodedCiphertext, 1, 32));
             builder.coordY(copy(encodedCiphertext, 1 + 32, 32));

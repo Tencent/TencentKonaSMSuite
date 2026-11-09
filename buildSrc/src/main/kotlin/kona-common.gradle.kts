@@ -1,6 +1,24 @@
-import org.apache.tools.ant.taskdefs.condition.Os
-import org.gradle.api.tasks.testing.logging.TestExceptionFormat
-import org.gradle.api.tasks.testing.logging.TestLogEvent
+/*
+ * Copyright (C) 2022, 2026, Tencent. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License version 2 only, as
+ * published by the Free Software Foundation.
+ *
+ * This code is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * version 2 for more details (a copy is included in the LICENSE file that
+ * accompanied this code).
+ *
+ * You should have received a copy of the GNU General Public License version
+ * 2 along with this work; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
+import java.security.MessageDigest
+import java.util.*
 
 plugins {
     id("java-library")
@@ -20,14 +38,28 @@ sourceSets.create("jmh") {
     java.setSrcDirs(listOf("src/jmh/java"))
 }
 
-dependencies {
-    testImplementation("org.bouncycastle:bcprov-jdk18on:1.72")
+val testJdkVersion: String? = findProperty("testJdkVersion")?.toString()?.takeIf { it.isNotBlank() }
+val testJdkVendor: String? = findProperty("testJdkVendor")?.toString()?.takeIf { it.isNotBlank() }
 
-    testImplementation("org.junit.jupiter:junit-jupiter-api:5.8.2")
-    testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine:5.8.2")
+fun vendorSpecFor(name: String): JvmVendorSpec = when (name.lowercase()) {
+    "kona", "tencent" -> JvmVendorSpec.TENCENT
+    "temurin", "adoptium" -> JvmVendorSpec.ADOPTIUM
+    else -> error("Unknown testJdkVendor: $name")
+}
+
+fun Test.configureTestJdk() {
+    if (testJdkVersion != null) {
+        javaLauncher.set(javaToolchains.launcherFor {
+            languageVersion.set(JavaLanguageVersion.of(testJdkVersion.toInt()))
+            testJdkVendor?.let { vendor.set(vendorSpecFor(it)) }
+        })
+    }
 }
 
 tasks {
+    val passedTasks = project.gradle.startParameter.taskNames
+    println("Passed tasks: $passedTasks")
+
     compileJava {
         options.encoding = "UTF-8"
     }
@@ -36,70 +68,230 @@ tasks {
         options.encoding = "UTF-8"
     }
 
-    test {
-        useJUnitPlatform()
-
-        filter {
-            includeTestsMatching("*Test")
-            includeTestsMatching("*Demo")
-
-            // The TLCP and TLS interop tests are not stable on Windows
-            if (Os.isFamily(Os.FAMILY_WINDOWS)) {
-                excludeTestsMatching("com.tencent.kona.ssl.hybrid.*")
-                excludeTestsMatching("com.tencent.kona.ssl.tlcp.*")
-                excludeTestsMatching("com.tencent.kona.ssl.tls.*")
-            }
-
-            val babasslPathProp = "test.babassl.path"
-            val babasslPath = System.getProperty(babasslPathProp, "babassl")
-
-            if (!isBabaSSLAvailable(babasslPath)) {
-                // Ignore BabaSSL-related tests if no BabaSSL is available
-                excludeTestsMatching("*BabaSSL*Test")
-            } else {
-                systemProperty(babasslPathProp, babasslPath)
+    withType(JavaCompile::class) {
+        if (!passedTasks.contains("test") && !passedTasks.contains("testOnCurrent")) {
+            javaCompiler = javaToolchains.compilerFor {
+                languageVersion = JavaLanguageVersion.of(8)
             }
         }
+
+        doFirst {
+            println("Compiling JDK: " + javaCompiler.get().metadata.installationPath)
+        }
+    }
+
+    val testJavaOnCurrent = register("testJavaOnCurrent", CommonTest::class) {
+        jvmArgs("-Dcom.tencent.kona.defaultCrypto=Java")
 
         systemProperty("test.classpath", classpath.joinToString(separator = ":"))
 
-//        if(JavaVersion.current() == JavaVersion.VERSION_11) {
-//            jvmArgs("--add-exports", "java.base/jdk.internal.misc=ALL-UNNAMED")
-//        } else if(JavaVersion.current() == JavaVersion.VERSION_17) {
-//            jvmArgs("--add-exports", "java.base/jdk.internal.access=ALL-UNNAMED")
-//        }
+        configureTestJdk()
 
-        testLogging {
-            events = mutableSetOf(
-                TestLogEvent.PASSED,
-                TestLogEvent.FAILED,
-                TestLogEvent.SKIPPED
-            )
-            showStandardStreams = true
-            showExceptions = true
-            exceptionFormat = TestExceptionFormat.FULL
-            showCauses = true
-            showStackTraces = true
-
-            addTestListener(object : TestListener {
-                override fun beforeSuite(suite: TestDescriptor?) { }
-
-                override fun afterSuite(
-                        descriptor: TestDescriptor, result: TestResult) {
-                    if (descriptor.parent == null) {
-                        println("Test summary: " +
-                                "Passed: ${result.successfulTestCount}, " +
-                                "Failed: ${result.failedTestCount}, " +
-                                "Skipped: ${result.skippedTestCount}")
-                    }
-                }
-
-                override fun beforeTest(testDescriptor: TestDescriptor?) { }
-
-                override fun afterTest(
-                        descriptor: TestDescriptor?, result: TestResult?) { }
-            })
+        doFirst {
+            println("Testing JDK: " + javaLauncher.get().metadata.installationPath)
         }
+    }
+
+    register("testNativeOnCurrent", CommonTest::class) {
+        jvmArgs("-Dcom.tencent.kona.defaultCrypto=Native")
+
+        systemProperty("test.classpath", classpath.joinToString(separator = ":"))
+
+        configureTestJdk()
+
+        doFirst {
+            println("Testing JDK: " + javaLauncher.get().metadata.installationPath)
+        }
+    }
+
+    register("testNativeOneShotOnCurrent", CommonTest::class) {
+        jvmArgs("-Dcom.tencent.kona.defaultCrypto=NativeOneShot")
+
+        systemProperty("test.classpath", classpath.joinToString(separator = ":"))
+
+        configureTestJdk()
+
+        doFirst {
+            println("Testing JDK: " + javaLauncher.get().metadata.installationPath)
+        }
+    }
+
+    register("testJavaOnAdop8", CommonTest::class) {
+        jvmArgs("-Dcom.tencent.kona.defaultCrypto=Java")
+
+        systemProperty("test.classpath", classpath.joinToString(separator = ":"))
+
+        javaLauncher.set(javaToolchains.launcherFor {
+            languageVersion.set(JavaLanguageVersion.of(8))
+            vendor.set(JvmVendorSpec.ADOPTIUM)
+        })
+
+        doFirst {
+            println("Testing JDK: " + javaLauncher.get().metadata.installationPath)
+        }
+    }
+
+    register("testJavaOnAdop11", CommonTest::class) {
+        jvmArgs("-Dcom.tencent.kona.defaultCrypto=Java",
+            "--add-exports", "java.base/jdk.internal.misc=ALL-UNNAMED")
+
+        systemProperty("test.classpath", classpath.joinToString(separator = ":"))
+
+        javaLauncher.set(javaToolchains.launcherFor {
+            languageVersion.set(JavaLanguageVersion.of(11))
+            vendor.set(JvmVendorSpec.ADOPTIUM)
+        })
+
+        doFirst {
+            println("Testing JDK: " + javaLauncher.get().metadata.installationPath)
+        }
+    }
+
+    register("testJavaOnAdop17", CommonTest::class) {
+        jvmArgs("-Dcom.tencent.kona.defaultCrypto=Java",
+            "--add-exports", "java.base/jdk.internal.access=ALL-UNNAMED")
+
+        systemProperty("test.classpath", classpath.joinToString(separator = ":"))
+
+        javaLauncher.set(javaToolchains.launcherFor {
+            languageVersion.set(JavaLanguageVersion.of(17))
+            vendor.set(JvmVendorSpec.ADOPTIUM)
+        })
+
+        doFirst {
+            println("Testing JDK: " + javaLauncher.get().metadata.installationPath)
+        }
+    }
+
+    register("testJavaOnAdop21", CommonTest::class) {
+        jvmArgs("-Dcom.tencent.kona.defaultCrypto=Java",
+            "--add-exports", "java.base/jdk.internal.access=ALL-UNNAMED")
+
+        systemProperty("test.classpath", classpath.joinToString(separator = ":"))
+
+        javaLauncher.set(javaToolchains.launcherFor {
+            languageVersion.set(JavaLanguageVersion.of(21))
+            vendor.set(JvmVendorSpec.ADOPTIUM)
+        })
+
+        doFirst {
+            println("Testing JDK: " + javaLauncher.get().metadata.installationPath)
+        }
+    }
+
+    register("testJavaOnAdop25", CommonTest::class) {
+        jvmArgs("-Dcom.tencent.kona.defaultCrypto=Java",
+            "--add-exports", "java.base/jdk.internal.access=ALL-UNNAMED")
+
+        systemProperty("test.classpath", classpath.joinToString(separator = ":"))
+
+        javaLauncher.set(javaToolchains.launcherFor {
+            languageVersion.set(JavaLanguageVersion.of(25))
+            vendor.set(JvmVendorSpec.ADOPTIUM)
+        })
+
+        doFirst {
+            println("Testing JDK: " + javaLauncher.get().metadata.installationPath)
+        }
+    }
+
+    register("testJavaOnKona8", CommonTest::class) {
+        jvmArgs("-Dcom.tencent.kona.defaultCrypto=Java");
+
+        systemProperty("test.classpath", classpath.joinToString(separator = ":"))
+
+        javaLauncher.set(javaToolchains.launcherFor {
+            languageVersion.set(JavaLanguageVersion.of(8))
+            vendor.set(JvmVendorSpec.TENCENT)
+        })
+
+        doFirst {
+            println("Testing JDK: " + javaLauncher.get().metadata.installationPath)
+        }
+    }
+
+    register("testJavaOnKona11", CommonTest::class) {
+        jvmArgs("-Dcom.tencent.kona.defaultCrypto=Java",
+            "--add-exports", "java.base/jdk.internal.misc=ALL-UNNAMED")
+
+        systemProperty("test.classpath", classpath.joinToString(separator = ":"))
+
+        javaLauncher.set(javaToolchains.launcherFor {
+            languageVersion.set(JavaLanguageVersion.of(11))
+            vendor.set(JvmVendorSpec.TENCENT)
+        })
+
+        doFirst {
+            println("Testing JDK: " + javaLauncher.get().metadata.installationPath)
+        }
+    }
+
+    register("testJavaOnKona17", CommonTest::class) {
+        jvmArgs("-Dcom.tencent.kona.defaultCrypto=Java",
+            "--add-exports", "java.base/jdk.internal.access=ALL-UNNAMED")
+
+        systemProperty("test.classpath", classpath.joinToString(separator = ":"))
+
+        javaLauncher.set(javaToolchains.launcherFor {
+            languageVersion.set(JavaLanguageVersion.of(17))
+            vendor.set(JvmVendorSpec.TENCENT)
+        })
+
+        doFirst {
+            println("Testing JDK: " + javaLauncher.get().metadata.installationPath)
+        }
+    }
+
+    register("testJavaOnKona21", CommonTest::class) {
+        jvmArgs("-Dcom.tencent.kona.defaultCrypto=Java",
+            "--add-exports", "java.base/jdk.internal.access=ALL-UNNAMED")
+
+        systemProperty("test.classpath", classpath.joinToString(separator = ":"))
+
+        javaLauncher.set(javaToolchains.launcherFor {
+            languageVersion.set(JavaLanguageVersion.of(21))
+            vendor.set(JvmVendorSpec.TENCENT)
+        })
+
+        doFirst {
+            println("Testing JDK: " + javaLauncher.get().metadata.installationPath)
+        }
+    }
+
+    register("testJavaOnGraal17", CommonTest::class) {
+        jvmArgs("-Dcom.tencent.kona.defaultCrypto=Java",
+            "--add-exports", "java.base/jdk.internal.access=ALL-UNNAMED")
+
+        systemProperty("test.classpath", classpath.joinToString(separator = ":"))
+
+        javaLauncher.set(javaToolchains.launcherFor {
+            languageVersion.set(JavaLanguageVersion.of(17))
+            vendor.set(JvmVendorSpec.GRAAL_VM)
+        })
+
+        doFirst {
+            println("Testing JDK: " + javaLauncher.get().metadata.installationPath)
+        }
+    }
+
+    register("testJavaOnGraal21", CommonTest::class) {
+        jvmArgs("-Dcom.tencent.kona.defaultCrypto=Java",
+            "--add-exports", "java.base/jdk.internal.access=ALL-UNNAMED")
+
+        systemProperty("test.classpath", classpath.joinToString(separator = ":"))
+
+        javaLauncher.set(javaToolchains.launcherFor {
+            languageVersion.set(JavaLanguageVersion.of(21))
+            vendor.set(JvmVendorSpec.GRAAL_VM)
+        })
+
+        doFirst {
+            println("Testing JDK: " + javaLauncher.get().metadata.installationPath)
+        }
+    }
+
+    test {
+        dependsOn(testJavaOnCurrent)
     }
 
     javadoc {
@@ -107,9 +299,22 @@ tasks {
         isFailOnError = false
     }
 
-    register("jmh", type=JavaExec::class) {
+    register("jmhJava", type=JavaExec::class) {
         mainClass.set("org.openjdk.jmh.Main")
         classpath(sourceSets["jmh"].runtimeClasspath)
+        jvmArgs("-Dcom.tencent.kona.defaultCrypto=Java")
+    }
+
+    register("jmhNative", type=JavaExec::class) {
+        mainClass.set("org.openjdk.jmh.Main")
+        classpath(sourceSets["jmh"].runtimeClasspath)
+        jvmArgs("-Dcom.tencent.kona.defaultCrypto=Native")
+    }
+
+    register("jmhNativeOneShot", type=JavaExec::class) {
+        mainClass.set("org.openjdk.jmh.Main")
+        classpath(sourceSets["jmh"].runtimeClasspath)
+        jvmArgs("-Dcom.tencent.kona.defaultCrypto=NativeOneShot")
     }
 }
 
@@ -138,6 +343,22 @@ publishing {
                 name.set(pomName)
                 description.set(pomDescription)
                 url.set("https://github.com/Tencent/TencentKonaSMSuite/tree/master/${project.name}")
+
+                scm {
+                    connection.set("scm:git:git://github.com/Tencent/TencentKonaSMSuite.git")
+                    developerConnection.set("scm:git:ssh://github.com:Tencent/TencentKonaSMSuite.git")
+                    url.set("https://github.com/Tencent/TencentKonaSMSuite/tree/master")
+                }
+
+                developers {
+                    developer {
+                        name.set("John Jiang")
+                        email.set("johnsjiang@tencent.com")
+                        organization.set("Tencent")
+                        organizationUrl.set("http://www.tencent.com")
+                    }
+                }
+
                 licenses {
                     license {
                         name.set("GNU GPL v2.0 license with classpath exception")
@@ -150,15 +371,15 @@ publishing {
 
     repositories {
         maven {
-            val snapshotRepoURL = uri("https://oss.sonatype.org/content/repositories/snapshots")
+            val snapshotRepoURL = uri("https://central.sonatype.com/repository/maven-snapshots/")
             val releaseRepoURL = uri("https://oss.sonatype.org/service/local/staging/deploy/maven2")
 
             url = if (version.toString().endsWith("-SNAPSHOT")) snapshotRepoURL else releaseRepoURL
 
             // gradle.properties contains the below properties:
-            // ossrhUsername=<OSSRH User Name>
-            // ossrhPassword=<OSSRH Password>
-            name = "ossrh"
+            // centralPortalUsername=<User Name>
+            // centralPortalPassword=<Password>
+            name = "centralPortal"
             credentials(PasswordCredentials::class)
         }
     }
@@ -196,18 +417,61 @@ task<Exec>("signJar") {
     }
 }
 
-// Determine if BabaSSL is available
-fun isBabaSSLAvailable(babasslPath: String): Boolean {
-    var exitCode : Int = -1
-    try {
-        val process = ProcessBuilder()
-            .command(babasslPath, "version")
-            .start()
-        process.waitFor(3, TimeUnit.SECONDS)
-        exitCode = process.exitValue()
-    } catch (e: Exception) {
-        println("BabaSSL is unavailable: " + e.cause)
+fun File.digest(mdAlgo: String): String {
+    val digest = MessageDigest.getInstance(mdAlgo)
+    inputStream().use { input ->
+        val buffer = ByteArray(8192)
+        var bytesRead: Int
+        while (input.read(buffer).also { bytesRead = it } > 0) {
+            digest.update(buffer, 0, bytesRead)
+        }
     }
+    return digest.digest().joinToString("") { "%02x".format(it) }
+}
 
-    return exitCode == 0
+fun getMavenLocalDir(): File {
+    val mavenLocalUri = repositories.mavenLocal().url
+    return if (mavenLocalUri.scheme == "file") {
+        File(mavenLocalUri.path)
+    } else {
+        File(mavenLocalUri.toString())
+    }
+}
+
+fun getPublicationDir(): File {
+    val groupPath = project.group.toString().replace('.', '/')
+    return File(
+        getMavenLocalDir(),
+        "$groupPath/${project.name}/${project.version}"
+    )
+}
+
+fun File.genChecksums(
+    algorithms: List<String> = listOf("MD5", "SHA-1", "SHA-256", "SHA-512")) {
+    algorithms.forEach { algorithm ->
+        val checksum = digest(algorithm)
+        val ext = algorithm.lowercase(Locale.getDefault()).replace("-", "");
+        val checksumFile = File(parent, "$name.$ext")
+        checksumFile.writeText(checksum)
+    }
+}
+
+tasks.register("genChecksums") {
+    doFirst {
+        val publicationDir = getPublicationDir()
+
+        println("Generating checksum files for: ${publicationDir.absolutePath}")
+
+        if (!publicationDir.exists()) {
+            println("Publication directory not found")
+            return@doFirst
+        }
+
+        val artifactExts = setOf("asc", "jar", "module", "pom")
+        publicationDir.listFiles()?.forEach { file ->
+            if (artifactExts.contains(file.extension)) {
+                file.genChecksums()
+            }
+        }
+    }
 }

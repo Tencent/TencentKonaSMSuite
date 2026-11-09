@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1999, 2022, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1999, 2024, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -26,7 +26,7 @@
 package com.tencent.kona.sun.security.pkcs12;
 
 import java.io.*;
-import java.security.AccessController;
+//import java.security.AccessController;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.Key;
@@ -36,11 +36,11 @@ import java.security.KeyStoreSpi;
 import java.security.KeyStoreException;
 import java.security.PKCS12Attribute;
 import java.security.PrivateKey;
-import java.security.PrivilegedAction;
+//import java.security.PrivilegedAction;
 import java.security.UnrecoverableEntryException;
 import java.security.UnrecoverableKeyException;
 import java.security.SecureRandom;
-import java.security.Security;
+//import java.security.Security;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
@@ -66,13 +66,14 @@ import javax.security.auth.DestroyFailedException;
 import javax.security.auth.x500.X500Principal;
 
 import com.tencent.kona.crypto.CryptoInsts;
-import com.tencent.kona.crypto.CryptoUtils;
+//import com.tencent.kona.crypto.CryptoUtils;
 import com.tencent.kona.jdk.internal.misc.SharedSecretsUtil;
 import com.tencent.kona.pkix.PKIXInsts;
 import com.tencent.kona.sun.security.provider.KeyStoreDelegator;
 import com.tencent.kona.sun.security.provider.JavaKeyStore;
 import com.tencent.kona.sun.security.pkcs.ContentInfo;
 import com.tencent.kona.sun.security.pkcs.EncryptedPrivateKeyInfo;
+import com.tencent.kona.sun.security.util.Cache;
 import com.tencent.kona.sun.security.util.Debug;
 import com.tencent.kona.sun.security.util.DerInputStream;
 import com.tencent.kona.sun.security.util.DerOutputStream;
@@ -80,7 +81,7 @@ import com.tencent.kona.sun.security.util.DerValue;
 import com.tencent.kona.sun.security.util.KnownOIDs;
 import com.tencent.kona.sun.security.util.ObjectIdentifier;
 import com.tencent.kona.sun.security.util.Oid;
-import com.tencent.kona.sun.security.util.SecurityProperties;
+//import com.tencent.kona.sun.security.util.SecurityProperties;
 import com.tencent.kona.sun.security.x509.AlgorithmId;
 import com.tencent.kona.sun.security.x509.AuthorityKeyIdentifierExtension;
 import com.tencent.kona.sun.security.action.GetPropertyAction;
@@ -108,14 +109,31 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
     // Hardcoded defaults. They should be the same with commented out
     // lines inside the java.security file.
     private static final String DEFAULT_CERT_PBE_ALGORITHM
-            = "PBEWithHmacSHA256AndAES_256";
+            = GetPropertyAction.privilegedGetProperty(
+                    "com.tencent.kona.keystore.pkcs12.certPbeAlgorithm",
+                    "PBEWithHmacSHA256AndAES_256");
     private static final String DEFAULT_KEY_PBE_ALGORITHM
-            = "PBEWithHmacSHA256AndAES_256";
-    private static final String DEFAULT_MAC_ALGORITHM = "HmacPBESHA256";
-    private static final int DEFAULT_CERT_PBE_ITERATION_COUNT = 10000;
-    private static final int DEFAULT_KEY_PBE_ITERATION_COUNT = 10000;
-    private static final int DEFAULT_MAC_ITERATION_COUNT = 10000;
+            = GetPropertyAction.privilegedGetProperty(
+                    "com.tencent.kona.keystore.pkcs12.keyPbeAlgorithm",
+                    "PBEWithHmacSHA256AndAES_256");
+    private static final String DEFAULT_MAC_ALGORITHM
+            = GetPropertyAction.privilegedGetProperty(
+                    "com.tencent.kona.keystore.pkcs12.macAlgorithm",
+                    "HmacPBESHA256");
+    private static final int DEFAULT_CERT_PBE_ITERATION_COUNT
+            = Integer.parseInt(GetPropertyAction.privilegedGetProperty(
+                    "com.tencent.kona.keystore.pkcs12.certPbeIterationCount",
+                    "10000"));
+    private static final int DEFAULT_KEY_PBE_ITERATION_COUNT
+            = Integer.parseInt(GetPropertyAction.privilegedGetProperty(
+                    "com.tencent.kona.keystore.pkcs12.keyPbeIterationCount",
+                    "10000"));
+    private static final int DEFAULT_MAC_ITERATION_COUNT
+            = Integer.parseInt(GetPropertyAction.privilegedGetProperty(
+                    "com.tencent.kona.keystore.pkcs12.macIterationCount",
+                    "10000"));
 
+    /***************************************************************************
     // Legacy settings. Used when "keystore.pkcs12.legacy" is set.
     private static final String LEGACY_CERT_PBE_ALGORITHM
             = "PBEWithSHA1AndRC2_40";
@@ -124,6 +142,7 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
     private static final String LEGACY_MAC_ALGORITHM = "HmacPBESHA1";
     private static final int LEGACY_PBE_ITERATION_COUNT = 50000;
     private static final int LEGACY_MAC_ITERATION_COUNT = 100000;
+    ***************************************************************************/
 
     // Big switch. When this system property is set. Legacy settings
     // are used no matter what other keystore.pkcs12.* properties are set.
@@ -286,9 +305,9 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
     private final Map<String, Entry> entries =
             Collections.synchronizedMap(new LinkedHashMap<>());
 
-    // The cache for entries
-    private final Map<String, KeyStore.Entry> entryCache =
-            Collections.synchronizedMap(new LinkedHashMap<>());
+    // The cache for store entries
+    private final Cache<String, KeyStore.Entry> storeEntryCache
+            = Cache.newSoftMemoryCache(20);
 
     private final ArrayList<KeyEntry> keyList = new ArrayList<>();
     private final List<X509Certificate> allCerts = new ArrayList<>();
@@ -310,15 +329,18 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
      * (e.g., the given password is wrong).
      */
     public Key engineGetKey(String alias, char[] password)
-            throws NoSuchAlgorithmException, UnrecoverableKeyException
-    {
+        throws NoSuchAlgorithmException, UnrecoverableKeyException {
         Entry entry = entries.get(alias.toLowerCase(Locale.ENGLISH));
+        return internalGetKey(entry, password);
+    }
+
+    private Key internalGetKey(Entry entry, char[] password)
+            throws NoSuchAlgorithmException, UnrecoverableKeyException {
         Key key;
 
         if (!(entry instanceof KeyEntry)) {
             return null;
         }
-
         // get the encoded private key or secret key
         byte[] encrBytes;
         if (entry instanceof PrivateKeyEntry) {
@@ -328,11 +350,9 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
         } else {
             throw new UnrecoverableKeyException("Error locating key");
         }
-
         byte[] encryptedKey;
         AlgorithmParameters algParams;
         AlgorithmId aid;
-
         try {
             // get the encrypted private key
             EncryptedPrivateKeyInfo encrInfo =
@@ -341,6 +361,7 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
 
             // parse Algorithm parameters
             DerValue val = new DerValue(encrInfo.getAlgorithm().encode());
+            DerInputStream in = val.toDerInputStream();
             aid = AlgorithmId.parse(val);
             algParams = aid.getParameters();
 
@@ -364,17 +385,15 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
                     throw new IOException("Invalid PBE algorithm parameters");
                 }
                 ic = pbeSpec.getIterationCount();
-
                 if (ic > MAX_ITERATION_COUNT) {
                     throw new IOException("key PBE iteration count too large");
                 }
             } else {
                 ic = 0;
             }
-
             key = RetryWithZero.run(pass -> {
                 // Use JCE
-                Cipher cipher = CryptoInsts.getCipher(aid.getName());
+                Cipher cipher = Cipher.getInstance(aid.getName());
                 SecretKey skey = getPBEKey(pass);
                 try {
                     cipher.init(Cipher.DECRYPT_MODE, skey, algParams);
@@ -396,17 +415,16 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
                     }
                     AlgorithmId algId = new AlgorithmId(value[0].getOID());
                     String keyAlgo = algId.getName();
-
                     // decode private key
                     if (entry instanceof PrivateKeyEntry) {
-                        KeyFactory kfac = CryptoInsts.getKeyFactory(keyAlgo);
+                        KeyFactory kfac = KeyFactory.getInstance(keyAlgo);
                         PKCS8EncodedKeySpec kspec = new PKCS8EncodedKeySpec(keyInfo);
                         try {
                             Key tmp = kfac.generatePrivate(kspec);
 
                             if (debug != null) {
                                 debug.println("Retrieved a protected private key at alias" +
-                                        " '" + alias + "' (" +
+                                        " '" + entry.alias + "' (" +
                                         aid.getName() +
                                         " iterations: " + ic + ")");
                             }
@@ -417,9 +435,13 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
                         // decode secret key
                     } else {
                         byte[] keyBytes = in.getOctetString();
+                        if (keyAlgo.equals(KnownOIDs.OIW_DES_CBC.stdName())) {
+                            keyAlgo = "DES";
+                        } else if (keyAlgo.equals(KnownOIDs.RC2$CBC$PKCS5Padding.stdName())) {
+                            keyAlgo = "RC2";
+                        }
                         SecretKeySpec secretKeySpec =
                                 new SecretKeySpec(keyBytes, keyAlgo);
-
                         try {
                             // Special handling required for PBE: needs a PBEKeySpec
                             Key tmp;
@@ -440,7 +462,7 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
 
                             if (debug != null) {
                                 debug.println("Retrieved a protected secret key at alias " +
-                                        "'" + alias + "' (" +
+                                        "'" + entry.alias + "' (" +
                                         aid.getName() +
                                         " iterations: " + ic + ")");
                             }
@@ -478,15 +500,20 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
      */
     public Certificate[] engineGetCertificateChain(String alias) {
         Entry entry = entries.get(alias.toLowerCase(Locale.ENGLISH));
+        return internalGetCertificateChain(entry);
+    }
+
+    private Certificate[] internalGetCertificateChain(Entry entry) {
         if (entry instanceof PrivateKeyEntry) {
-            if (((PrivateKeyEntry) entry).chain == null) {
+            PrivateKeyEntry privateKeyEntry = (PrivateKeyEntry) entry;
+            if (privateKeyEntry.chain == null) {
                 return null;
             } else {
 
                 if (debug != null) {
                     debug.println("Retrieved a " +
-                            ((PrivateKeyEntry) entry).chain.length +
-                            "-certificate chain at alias '" + alias + "'");
+                            privateKeyEntry.chain.length +
+                            "-certificate chain at alias '" + entry.alias + "'");
                 }
 
                 return ((PrivateKeyEntry) entry).chain.clone();
@@ -590,7 +617,7 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
      * this operation fails for some other reason
      */
     public synchronized void engineSetKeyEntry(String alias, Key key,
-                                               char[] password, Certificate[] chain)
+            char[] password, Certificate[] chain)
             throws KeyStoreException
     {
         KeyStore.PasswordProtection passwordProtection =
@@ -612,8 +639,8 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
      * Sets a key entry (with attributes, when present)
      */
     private void setKeyEntry(String alias, Key key,
-                             KeyStore.PasswordProtection passwordProtection, Certificate[] chain,
-                             Set<KeyStore.Entry.Attribute> attributes)
+            KeyStore.PasswordProtection passwordProtection, Certificate[] chain,
+            Set<KeyStore.Entry.Attribute> attributes)
             throws KeyStoreException
     {
         try {
@@ -712,6 +739,7 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
             // set the alias
             entry.alias = alias.toLowerCase(Locale.ENGLISH);
             // add the entry
+            populateAttributes(entry);
             entries.put(alias.toLowerCase(Locale.ENGLISH), entry);
 
         } catch (KeyStoreException kse) {
@@ -792,9 +820,9 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
 
         // add the entry
         privateKeyCount++;
+        populateAttributes(entry);
         entries.put(alias.toLowerCase(Locale.ENGLISH), entry);
     }
-
 
     /*
      * Generate random salt
@@ -875,7 +903,7 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
      *         EncryptedPrivateKeyInfo
      */
     private byte[] encryptPrivateKey(byte[] data,
-                                     KeyStore.PasswordProtection passwordProtection)
+            KeyStore.PasswordProtection passwordProtection)
             throws UnrecoverableKeyException
     {
         byte[] key;
@@ -895,13 +923,13 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
                     algParams.init(algParamSpec);
                 } else {
                     algParams = getPBEAlgorithmParameters(algorithm,
-                            defaultKeyPbeIterationCount());
+                            DEFAULT_KEY_PBE_ITERATION_COUNT);
                 }
             } else {
                 // Check default key protection algorithm for PKCS12 keystores
-                algorithm = defaultKeyProtectionAlgorithm();
+                algorithm = DEFAULT_KEY_PBE_ALGORITHM;
                 algParams = getPBEAlgorithmParameters(algorithm,
-                        defaultKeyPbeIterationCount());
+                        DEFAULT_KEY_PBE_ITERATION_COUNT);
             }
 
             ObjectIdentifier pbeOID = mapPBEAlgorithmToOID(algorithm);
@@ -948,7 +976,7 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
     private static ObjectIdentifier mapPBEAlgorithmToOID(String algorithm)
             throws NoSuchAlgorithmException {
         // Check for PBES2 algorithms
-        if (algorithm.toLowerCase(Locale.ENGLISH).startsWith("pbewithhmacsha")) {
+        if (algorithm.toLowerCase(Locale.ENGLISH).startsWith("pbewithhmac")) {
             return pbes2_OID;
         }
         return AlgorithmId.get(algorithm).getOID();
@@ -969,7 +997,7 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
      * for some other reason.
      */
     public synchronized void engineSetCertificateEntry(String alias,
-                                                       Certificate cert) throws KeyStoreException
+            Certificate cert) throws KeyStoreException
     {
         setCertEntry(alias, cert, null);
     }
@@ -978,7 +1006,7 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
      * Sets a trusted cert entry (with attributes, when present)
      */
     private void setCertEntry(String alias, Certificate cert,
-                              Set<KeyStore.Entry.Attribute> attributes) throws KeyStoreException {
+            Set<KeyStore.Entry.Attribute> attributes) throws KeyStoreException {
 
         // Check that the cert is an X.509 cert
         if (cert != null && (!(cert instanceof X509Certificate))) {
@@ -1018,19 +1046,20 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
             debug.println("Removing entry at alias '" + alias + "'");
         }
 
-        Entry entry = entries.get(alias.toLowerCase(Locale.ENGLISH));
-        if (entry instanceof PrivateKeyEntry) {
-            PrivateKeyEntry keyEntry = (PrivateKeyEntry) entry;
-            if (keyEntry.chain != null) {
-                certificateCount -= keyEntry.chain.length;
+        Entry entry = entries.remove(alias.toLowerCase(Locale.ENGLISH));
+        if (entry != null) {
+            if (entry instanceof PrivateKeyEntry) {
+                PrivateKeyEntry keyEntry = (PrivateKeyEntry) entry;
+                if (keyEntry.chain != null) {
+                    certificateCount -= keyEntry.chain.length;
+                }
+                privateKeyCount--;
+            } else if (entry instanceof CertEntry) {
+                certificateCount--;
+            } else if (entry instanceof SecretKeyEntry) {
+                secretKeyCount--;
             }
-            privateKeyCount--;
-        } else if (entry instanceof CertEntry) {
-            certificateCount--;
-        } else if (entry instanceof SecretKeyEntry) {
-            secretKeyCount--;
         }
-        entries.remove(alias.toLowerCase(Locale.ENGLISH));
     }
 
     /**
@@ -1071,6 +1100,10 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
      */
     public boolean engineIsKeyEntry(String alias) {
         Entry entry = entries.get(alias.toLowerCase(Locale.ENGLISH));
+        return internalIsKeyEntry(entry);
+    }
+
+    private boolean internalIsKeyEntry(Entry entry) {
         return entry instanceof KeyEntry;
     }
 
@@ -1083,6 +1116,10 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
      */
     public boolean engineIsCertificateEntry(String alias) {
         Entry entry = entries.get(alias.toLowerCase(Locale.ENGLISH));
+        return internalIsCertificateEntry(entry);
+    }
+
+    private boolean internalIsCertificateEntry(Entry entry) {
         return entry instanceof CertEntry &&
                 ((CertEntry) entry).trustedKeyUsage != null;
     }
@@ -1208,10 +1245,10 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
         if (certificateCount > 0) {
 
             if (certProtectionAlgorithm == null) {
-                certProtectionAlgorithm = defaultCertProtectionAlgorithm();
+                certProtectionAlgorithm = DEFAULT_CERT_PBE_ALGORITHM;
             }
             if (certPbeIterationCount < 0) {
-                certPbeIterationCount = defaultCertPbeIterationCount();
+                certPbeIterationCount = DEFAULT_CERT_PBE_ITERATION_COUNT;
             }
 
             if (debug != null) {
@@ -1246,14 +1283,14 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
         ContentInfo contentInfo = new ContentInfo(authenticatedSafe);
         contentInfo.encode(authSafe);
         byte[] authSafeData = authSafe.toByteArray();
-        pfx.write(authSafeData);
+        pfx.write(authSafeData, 0, authSafeData.length);
 
         // -- MAC
         if (macAlgorithm == null) {
-            macAlgorithm = defaultMacAlgorithm();
+            macAlgorithm = DEFAULT_MAC_ALGORITHM;
         }
         if (macIterationCount < 0) {
-            macIterationCount = defaultMacIterationCount();
+            macIterationCount = DEFAULT_MAC_ITERATION_COUNT;
         }
         if (password != null && !macAlgorithm.equalsIgnoreCase("NONE")) {
             byte[] macData = calculateMac(password, authenticatedSafe);
@@ -1293,7 +1330,7 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
      */
     @Override
     public KeyStore.Entry engineGetEntry(String alias,
-                                         KeyStore.ProtectionParameter protParam)
+            KeyStore.ProtectionParameter protParam)
             throws KeyStoreException, NoSuchAlgorithmException,
             UnrecoverableEntryException {
 
@@ -1303,22 +1340,22 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
 
         Entry entry = entries.get(alias.toLowerCase(Locale.ENGLISH));
         if (protParam == null) {
-            if (engineIsCertificateEntry(alias)) {
-                if (entryCache.containsKey(alias)) {
-                    return entryCache.get(alias);
+            if (internalIsCertificateEntry(entry)) {
+                KeyStore.Entry storeEntry = getStoreEntry(alias);
+                if (storeEntry != null) {
+                    return storeEntry;
                 }
 
-                if (entry instanceof CertEntry &&
-                        ((CertEntry) entry).trustedKeyUsage != null) {
-
-                    if (debug != null) {
-                        debug.println("Retrieved a trusted certificate at " +
-                                "alias '" + alias + "'");
-                    }
-
-                    return new KeyStore.TrustedCertificateEntry(
-                            ((CertEntry)entry).cert, getAttributes(entry));
+                if (debug != null) {
+                    debug.println("Retrieved a trusted certificate at " +
+                            "alias '" + alias + "'");
                 }
+
+                KeyStore.TrustedCertificateEntry trustedCertEntry
+                        = new KeyStore.TrustedCertificateEntry(
+                                ((CertEntry)entry).cert, entry.attributes);
+                putStoreEntry(alias, trustedCertEntry);
+                return trustedCertEntry;
             } else {
                 throw new UnrecoverableKeyException
                         ("requested entry requires a password");
@@ -1326,35 +1363,36 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
         }
 
         if (protParam instanceof KeyStore.PasswordProtection) {
-            if (engineIsCertificateEntry(alias)) {
+            if (internalIsCertificateEntry(entry)) {
                 throw new UnsupportedOperationException
                         ("trusted certificate entries are not password-protected");
-            } else if (engineIsKeyEntry(alias)) {
-                if (entryCache.containsKey(alias)) {
-                    return entryCache.get(alias);
+            } else if (internalIsKeyEntry(entry)) {
+                KeyStore.Entry storeEntry = getStoreEntry(alias);
+                if (storeEntry != null) {
+                    return storeEntry;
                 }
 
                 KeyStore.PasswordProtection pp =
                         (KeyStore.PasswordProtection)protParam;
                 char[] password = pp.getPassword();
 
-                Key key = engineGetKey(alias, password);
+                Key key = internalGetKey(entry, password);
                 if (key instanceof PrivateKey) {
-                    Certificate[] chain = engineGetCertificateChain(alias);
+                    Certificate[] chain = internalGetCertificateChain(entry);
 
                     KeyStore.PrivateKeyEntry privateKeyEntry
                             = new KeyStore.PrivateKeyEntry(
-                                    (PrivateKey)key, chain, getAttributes(entry));
-                    entryCache.put(alias, privateKeyEntry);
+                                    (PrivateKey)key, chain, entry.attributes);
+                    putStoreEntry(alias, privateKeyEntry);
                     return privateKeyEntry;
                 } else if (key instanceof SecretKey) {
                     KeyStore.SecretKeyEntry secretKeyEntry
                             = new KeyStore.SecretKeyEntry(
-                                    (SecretKey)key, getAttributes(entry));
-                    entryCache.put(alias, secretKeyEntry);
+                                    (SecretKey)key, entry.attributes);
+                    putStoreEntry(alias, secretKeyEntry);
                     return secretKeyEntry;
                 }
-            } else if (!engineIsKeyEntry(alias)) {
+            } else {
                 throw new UnsupportedOperationException
                         ("untrusted certificate entries are not " +
                                 "password-protected");
@@ -1362,6 +1400,14 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
         }
 
         throw new UnsupportedOperationException();
+    }
+
+    private KeyStore.Entry getStoreEntry(String alias) {
+        return storeEntryCache.get(alias.toLowerCase(Locale.ENGLISH));
+    }
+
+    private void putStoreEntry(String alias, KeyStore.Entry storeEntry) {
+        storeEntryCache.put(alias.toLowerCase(Locale.ENGLISH), storeEntry);
     }
 
     /**
@@ -1384,7 +1430,7 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
      */
     @Override
     public synchronized void engineSetEntry(String alias, KeyStore.Entry entry,
-                                            KeyStore.ProtectionParameter protParam) throws KeyStoreException {
+            KeyStore.ProtectionParameter protParam) throws KeyStoreException {
 
         // get password
         if (protParam != null &&
@@ -1441,9 +1487,9 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
     }
 
     /*
-     * Assemble the entry attributes
+     * Populate the entry with additional attributes used by the implementation.
      */
-    private Set<KeyStore.Entry.Attribute> getAttributes(Entry entry) {
+    private void populateAttributes(Entry entry) {
 
         if (entry.attributes == null) {
             entry.attributes = new HashSet<>();
@@ -1476,8 +1522,6 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
                 }
             }
         }
-
-        return entry.attributes;
     }
 
     /*
@@ -1595,13 +1639,13 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
      * add it, and assign it to the DN of the cert.
      */
     private byte[] getBagAttributes(String alias, byte[] keyId,
-                                    Set<KeyStore.Entry.Attribute> attributes) throws IOException {
+            Set<KeyStore.Entry.Attribute> attributes) {
         return getBagAttributes(alias, keyId, null, attributes);
     }
 
     private byte[] getBagAttributes(String alias, byte[] keyId,
-                                    ObjectIdentifier[] trustedUsage,
-                                    Set<KeyStore.Entry.Attribute> attributes) throws IOException {
+            ObjectIdentifier[] trustedUsage,
+            Set<KeyStore.Entry.Attribute> attributes) {
 
         byte[] localKeyID = null;
         byte[] friendlyName = null;
@@ -1655,13 +1699,13 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
 
         DerOutputStream attrs = new DerOutputStream();
         if (friendlyName != null) {
-            attrs.write(friendlyName);
+            attrs.write(friendlyName, 0, friendlyName.length);
         }
         if (localKeyID != null) {
-            attrs.write(localKeyID);
+            attrs.write(localKeyID, 0, localKeyID.length);
         }
         if (trustedKeyUsage != null) {
-            attrs.write(trustedKeyUsage);
+            attrs.write(trustedKeyUsage, 0, trustedKeyUsage.length);
         }
 
         if (attributes != null) {
@@ -1673,7 +1717,8 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
                         CORE_ATTRIBUTES[2].value().equals(attributeName)) {
                     continue;
                 }
-                attrs.write(((PKCS12Attribute) attribute).getEncoded());
+                byte[] attrEncoded = ((PKCS12Attribute) attribute).getEncoded();
+                attrs.write(attrEncoded, 0, attrEncoded.length);
             }
         }
 
@@ -1686,9 +1731,7 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
      * SafeBags of type CertBag. Each CertBag may include pkcs12 attributes
      * (see comments in getBagAttributes)
      */
-    private byte[] getCertificateData()
-            throws CertificateException, IOException
-    {
+    private byte[] getCertificateData() throws CertificateException {
         DerOutputStream out = new DerOutputStream();
         for (Enumeration<String> e = engineAliases(); e.hasMoreElements(); ) {
 
@@ -1731,7 +1774,7 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
 
                 // Wrap the CertBag encoding in a context-specific tag.
                 DerOutputStream bagValue = new DerOutputStream();
-                bagValue.write(certBagValue);
+                bagValue.write(certBagValue, 0, certBagValue.length);
                 // write SafeBag Value
                 safeBag.write(DerValue.createTag(DerValue.TAG_CONTEXT,
                         true, (byte) 0), bagValue);
@@ -1766,7 +1809,7 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
                             entry.attributes);
                 }
                 if (bagAttrs != null) {
-                    safeBag.write(bagAttrs);
+                    safeBag.write(bagAttrs, 0, bagAttrs.length);
                 }
 
                 // wrap as Sequence
@@ -1787,8 +1830,7 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
      * Each PKCS8ShroudedKeyBag includes pkcs12 attributes
      * (see comments in getBagAttributes)
      */
-    private byte[] createSafeContent()
-            throws CertificateException, IOException {
+    private byte[] createSafeContent() throws IOException {
 
         DerOutputStream out = new DerOutputStream();
         for (Enumeration<String> e = engineAliases(); e.hasMoreElements(); ) {
@@ -1820,7 +1862,8 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
 
                 // Wrap the EncryptedPrivateKeyInfo in a context-specific tag.
                 DerOutputStream bagValue = new DerOutputStream();
-                bagValue.write(encrInfo.getEncoded());
+                byte[] encrInfoEncoded = encrInfo.getEncoded();
+                bagValue.write(encrInfoEncoded, 0, encrInfoEncoded.length);
                 safeBag.write(DerValue.createTag(DerValue.TAG_CONTEXT,
                         true, (byte) 0), bagValue);
 
@@ -1847,7 +1890,7 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
 
                 // Wrap the secret bag in a context-specific tag.
                 DerOutputStream bagValue = new DerOutputStream();
-                bagValue.write(secretBagValue);
+                bagValue.write(secretBagValue, 0, secretBagValue.length);
 
                 // Write SafeBag value
                 safeBag.write(DerValue.createTag(DerValue.TAG_CONTEXT,
@@ -1859,7 +1902,7 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
             // write SafeBag Attributes
             byte[] bagAttrs =
                     getBagAttributes(alias, entry.keyId, entry.attributes);
-            safeBag.write(bagAttrs);
+            safeBag.write(bagAttrs, 0, bagAttrs.length);
 
             // wrap as Sequence
             out.write(DerValue.tag_Sequence, safeBag);
@@ -1915,7 +1958,7 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
             // create EncryptedContentInfo
             DerOutputStream bytes2 = new DerOutputStream();
             bytes2.putOID(ContentInfo.DATA_OID);
-            bytes2.write(encodedAlgId);
+            bytes2.write(encodedAlgId, 0, encodedAlgId.length);
 
             // Wrap encrypted data in a context-specific tag.
             DerOutputStream tmpout2 = new DerOutputStream();
@@ -1977,6 +2020,7 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
         }
 
         entries.clear();
+        storeEntryCache.clear();
 
         /*
          * Read the authSafe.
@@ -2541,6 +2585,7 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
                     alias = getUnfriendlyName();
                 }
                 entry.alias = alias;
+                populateAttributes(entry);
                 entries.put(alias.toLowerCase(Locale.ENGLISH), entry);
 
             } else if (bagItem instanceof X509Certificate) {
@@ -2563,6 +2608,7 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
                     CertEntry certEntry =
                             new CertEntry(cert, keyId, alias, trustedKeyUsage,
                                     attributes);
+                    populateAttributes(certEntry);
                     entries.put(alias.toLowerCase(Locale.ENGLISH), certEntry);
                 } else {
                     certEntries.add(new CertEntry(cert, keyId, alias));
@@ -2649,6 +2695,7 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
         return result;
     }
 
+    /***************************************************************************
     // The following methods are related to customizing
     // the generation of a PKCS12 keystore or private/secret
     // key entries.
@@ -2742,6 +2789,7 @@ public final class PKCS12KeyStore extends KeyStoreSpi {
                 ? string2IC("macIterationCount", result)
                 : DEFAULT_MAC_ITERATION_COUNT;
     }
+    ***************************************************************************/
 
     private static int string2IC(String type, String value) {
         int number;

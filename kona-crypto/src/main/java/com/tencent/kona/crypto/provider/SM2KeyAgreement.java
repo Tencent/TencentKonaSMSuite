@@ -1,7 +1,29 @@
+/*
+ * Copyright (C) 2022, 2023, Tencent. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation. Tencent designates
+ * this particular file as subject to the "Classpath" exception as provided
+ * in the LICENSE file that accompanied this code.
+ *
+ * This code is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License version 2 for more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program; if not, write to the Free Software Foundation, Inc.,
+ * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
 package com.tencent.kona.crypto.provider;
 
 import com.tencent.kona.crypto.spec.SM2KeyAgreementParamSpec;
 import com.tencent.kona.sun.security.ec.point.MutablePoint;
+import com.tencent.kona.sun.security.ec.point.Point;
+import com.tencent.kona.sun.security.util.ArrayUtil;
 
 import javax.crypto.KeyAgreementSpi;
 import javax.crypto.SecretKey;
@@ -22,22 +44,27 @@ import static com.tencent.kona.crypto.spec.SM2ParameterSpec.COFACTOR;
 import static com.tencent.kona.crypto.spec.SM2ParameterSpec.CURVE;
 import static com.tencent.kona.crypto.spec.SM2ParameterSpec.GENERATOR;
 import static com.tencent.kona.crypto.spec.SM2ParameterSpec.ORDER;
-import static com.tencent.kona.crypto.util.Constants.defaultId;
 import static com.tencent.kona.crypto.util.Constants.SM3_DIGEST_LEN;
 import static com.tencent.kona.crypto.CryptoUtils.bigIntToBytes32;
 import static com.tencent.kona.crypto.CryptoUtils.intToBytes4;
 import static com.tencent.kona.crypto.CryptoUtils.toByteArrayLE;
-import static com.tencent.kona.sun.security.ec.ECOperations.INFINITY;
+import static com.tencent.kona.sun.security.ec.ECOperations.isInfinitePoint;
 import static com.tencent.kona.sun.security.ec.ECOperations.SM2OPS;
 import static com.tencent.kona.sun.security.ec.ECOperations.toECPoint;
+import static java.math.BigInteger.ZERO;
 
 /**
  * SM2 key agreement in compliance with GB/T 32918.3-2016.
  */
-public class SM2KeyAgreement extends KeyAgreementSpi {
+public final class SM2KeyAgreement extends KeyAgreementSpi {
 
-    private SM2KeyAgreementParamSpec paramSpec;
+    // The default ID 1234567812345678
+    private static final byte[] DEFAULT_ID = new byte[] {
+            49, 50, 51, 52, 53, 54, 55, 56,
+            49, 50, 51, 52, 53, 54, 55, 56};
+
     private ECPrivateKey ephemeralPrivateKey;
+    private SM2KeyAgreementParamSpec paramSpec;
     private ECPublicKey peerEphemeralPublicKey;
 
     private final SM3Engine sm3 = new SM3Engine();
@@ -61,8 +88,16 @@ public class SM2KeyAgreement extends KeyAgreementSpi {
                     "Only accept SM2KeyAgreementParamSpec");
         }
 
+        ECPrivateKey ecPrivateKey = (ECPrivateKey) key;
+        BigInteger s = ecPrivateKey.getS();
+        if (s.compareTo(ZERO) <= 0 || s.compareTo(ORDER) >= 0) {
+            throw new InvalidKeyException("The private key must be " +
+                    "within the range [1, n - 1]");
+        }
+
+        ephemeralPrivateKey = ecPrivateKey;
         paramSpec = (SM2KeyAgreementParamSpec) params;
-        ephemeralPrivateKey = (ECPrivateKey) key;
+        peerEphemeralPublicKey = null;
     }
 
     @Override
@@ -85,9 +120,72 @@ public class SM2KeyAgreement extends KeyAgreementSpi {
             throw new InvalidKeyException("Only accept ECPublicKey");
         }
 
+        // Validate public key
+        validate((ECPublicKey) key);
+
         peerEphemeralPublicKey = (ECPublicKey) key;
 
         return null;
+    }
+
+    // Verify that x and y are integers in the interval [0, p - 1].
+    private static void validateCoordinate(BigInteger c, BigInteger mod)
+        throws InvalidKeyException{
+        if (c.compareTo(BigInteger.ZERO) < 0) {
+            throw new InvalidKeyException("Invalid coordinate");
+        }
+
+        if (c.compareTo(mod) >= 0) {
+            throw new InvalidKeyException("Invalid coordinate");
+        }
+    }
+
+    // Check whether a public key is valid, following the ECC
+    // Full Public-key Validation Routine (See section 5.6.2.3.3,
+    // NIST SP 800-56A Revision 3).
+    private static void validate(ECPublicKey key)
+        throws InvalidKeyException {
+
+        // Note: Per the NIST 800-56A specification, it is required
+        // to verify that the public key is not the identity element
+        // (point of infinity).  However, the point of infinity has no
+        // affine coordinates, although the point of infinity could
+        // be encoded.  Per IEEE 1363.3-2013 (see section A.6.4.1),
+        // the point of infinity is represented by a pair of
+        // coordinates (x, y) not on the curve.  For EC prime finite
+        // field (q = p^m), the point of infinity is (0, 0) unless
+        // b = 0; in which case it is (0, 1).
+        //
+        // It means that this verification could be covered by the
+        // validation that the public key is on the curve.  As will be
+        // verified in the following steps.
+
+        // Ensure that integers are in proper range.
+        BigInteger x = key.getW().getAffineX();
+        BigInteger y = key.getW().getAffineY();
+
+        BigInteger p = SM2OPS.getField().getSize();
+        validateCoordinate(x, p);
+        validateCoordinate(y, p);
+
+        // Ensure the point is on the curve.
+        BigInteger rhs = x.modPow(BigInteger.valueOf(3), p).add(CURVE.getA()
+            .multiply(x)).add(CURVE.getB()).mod(p);
+        BigInteger lhs = y.modPow(BigInteger.valueOf(2), p);
+        if (!rhs.equals(lhs)) {
+            throw new InvalidKeyException("Point is not on curve");
+        }
+
+        // Check the order of the point.
+        //
+        // Compute nQ (using elliptic curve arithmetic), and verify that
+        // nQ is the identity element.
+        byte[] order = ORDER.toByteArray();
+        ArrayUtil.reverse(order);
+        Point product = SM2OPS.multiply(key.getW(), order);
+        if (!SM2OPS.isNeutral(product)) {
+            throw new InvalidKeyException("Point has incorrect order");
+        }
     }
 
     private static final BigInteger TWO_POW_W = BigInteger.ONE.shiftLeft(w());
@@ -102,6 +200,21 @@ public class SM2KeyAgreement extends KeyAgreementSpi {
 
     @Override
     protected byte[] engineGenerateSecret() throws IllegalStateException {
+        if (ephemeralPrivateKey == null || (peerEphemeralPublicKey == null)) {
+            throw new IllegalStateException("Not initialized correctly");
+        }
+
+        byte[] result;
+        try {
+            result = deriveKeyImpl();
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+        peerEphemeralPublicKey = null;
+        return result;
+    }
+
+    private byte[] deriveKeyImpl() {
         // RA = rA * G = (x1, y1)
         BigInteger rA = ephemeralPrivateKey.getS();
         MutablePoint rAMutablePoint = SM2OPS.multiply(
@@ -112,7 +225,7 @@ public class SM2KeyAgreement extends KeyAgreementSpi {
         BigInteger x1Bar = TWO_POW_W.add(x1.and(TWO_POW_W_SUB_ONE));
 
         // tA = (dA + x1Bar * rA) mod n
-        BigInteger dA = paramSpec.privateKey.getS();
+        BigInteger dA = paramSpec.privateKey().getS();
         BigInteger tA = dA.add(x1Bar.multiply(rA)).mod(ORDER);
 
         // RB = (x2, y2)
@@ -123,23 +236,23 @@ public class SM2KeyAgreement extends KeyAgreementSpi {
         BigInteger x2Bar = TWO_POW_W.add(x2.and(TWO_POW_W_SUB_ONE));
 
         // U = (h * tA) * (PB + x2Bar * RB)
-        ECPoint pBPubPoint = paramSpec.peerPublicKey.getW();
+        ECPoint pBPubPoint = paramSpec.peerPublicKey().getW();
         MutablePoint interimMutablePoint = SM2OPS.multiply(
                 rBPubPoint, toByteArrayLE(x2Bar));
         SM2OPS.setSum(interimMutablePoint, SM2OPS.toAffinePoint(pBPubPoint));
-        ECPoint uPoint = toECPoint(SM2OPS.multiply(
+        MutablePoint uPoint = SM2OPS.multiply(
                 interimMutablePoint.asAffine(),
-                toByteArrayLE(COFACTOR.multiply(tA))));
-
-        if (uPoint.equals(INFINITY)) {
+                toByteArrayLE(COFACTOR.multiply(tA)));
+        if (isInfinitePoint(uPoint)) {
             throw new IllegalStateException("Generate secret failed");
         }
 
-        byte[] vX = bigIntToBytes32(uPoint.getAffineX());
-        byte[] vY = bigIntToBytes32(uPoint.getAffineY());
+        ECPoint uECPoint = toECPoint(uPoint);
+        byte[] vX = bigIntToBytes32(uECPoint.getAffineX());
+        byte[] vY = bigIntToBytes32(uECPoint.getAffineY());
 
-        byte[] zA = z(paramSpec.id, paramSpec.publicKey.getW());
-        byte[] zB = z(paramSpec.peerId, paramSpec.peerPublicKey.getW());
+        byte[] zA = z(paramSpec.id(), paramSpec.publicKey().getW());
+        byte[] zB = z(paramSpec.peerId(), paramSpec.peerPublicKey().getW());
 
         byte[] combined = combine(vX, vY, zA, zB);
         return kdf(combined);
@@ -148,8 +261,8 @@ public class SM2KeyAgreement extends KeyAgreementSpi {
     @Override
     protected int engineGenerateSecret(byte[] sharedSecret, int offset)
             throws IllegalStateException, ShortBufferException {
-        if (offset + paramSpec.sharedKeyLength > sharedSecret.length) {
-            throw new ShortBufferException("Need " + paramSpec.sharedKeyLength
+        if (offset + paramSpec.sharedKeyLength() > sharedSecret.length) {
+            throw new ShortBufferException("Need " + paramSpec.sharedKeyLength()
                     + " bytes, only " + (sharedSecret.length - offset)
                     + " available");
         }
@@ -175,7 +288,7 @@ public class SM2KeyAgreement extends KeyAgreementSpi {
     private static final byte[] GEN_Y = bigIntToBytes32(GENERATOR.getAffineY());
 
     private byte[] z(byte[] origId, ECPoint pubPoint) {
-        byte[] id = origId == null ? defaultId() : origId;
+        byte[] id = origId == null ? DEFAULT_ID : origId;
         int idLen = id.length << 3;
         sm3.update((byte)(idLen >>> 8));
         sm3.update((byte)idLen);
@@ -194,11 +307,11 @@ public class SM2KeyAgreement extends KeyAgreementSpi {
     }
 
     private byte[] kdf(byte[] input) {
-        byte[] derivedKey = new byte[paramSpec.sharedKeyLength];
+        byte[] derivedKey = new byte[paramSpec.sharedKeyLength()];
         byte[] digest = new byte[SM3_DIGEST_LEN];
 
-        int remainder = paramSpec.sharedKeyLength % SM3_DIGEST_LEN;
-        int count = paramSpec.sharedKeyLength / SM3_DIGEST_LEN + (remainder == 0 ? 0 : 1);
+        int remainder = paramSpec.sharedKeyLength() % SM3_DIGEST_LEN;
+        int count = paramSpec.sharedKeyLength() / SM3_DIGEST_LEN + (remainder == 0 ? 0 : 1);
         for (int i = 1; i <= count; i++) {
             sm3.update(input);
             sm3.update(intToBytes4(i));
@@ -219,7 +332,7 @@ public class SM2KeyAgreement extends KeyAgreementSpi {
         System.arraycopy(vX, 0, result, 0, vX.length);
         System.arraycopy(vY, 0, result, vX.length, vY.length);
 
-        if (paramSpec.isInitiator) {
+        if (paramSpec.isInitiator()) {
             System.arraycopy(zA, 0, result, vX.length + vY.length, zA.length);
             System.arraycopy(zB, 0, result, vX.length + vY.length + zA.length, zB.length);
         } else {

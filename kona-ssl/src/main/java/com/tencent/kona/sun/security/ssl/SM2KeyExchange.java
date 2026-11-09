@@ -1,9 +1,29 @@
-package com.tencent.kona.sun.security.ssl;
+/*
+ * Copyright (c) 2022, 2023, Oracle and/or its affiliates. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License version 2 only, as
+ * published by the Free Software Foundation.  Oracle designates this
+ * particular file as subject to the "Classpath" exception as provided
+ * by Oracle in the LICENSE file that accompanied this code.
+ *
+ * This code is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * version 2 for more details (a copy is included in the LICENSE file that
+ * accompanied this code).
+ *
+ * You should have received a copy of the GNU General Public License version
+ * 2 along with this work; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ *
+ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
+ * or visit www.oracle.com if you need additional information or have any
+ * questions.
+ */
 
-import com.tencent.kona.crypto.CryptoInsts;
-import com.tencent.kona.ssl.SSLInsts;
-import com.tencent.kona.sun.security.internal.spec.TlcpSM2PremasterSecretParameterSpec;
-import com.tencent.kona.sun.security.util.KeyUtil;
+package com.tencent.kona.sun.security.ssl;
 
 import javax.crypto.BadPaddingException;
 import javax.crypto.Cipher;
@@ -19,6 +39,11 @@ import java.security.PrivateKey;
 import java.security.PublicKey;
 import java.security.SecureRandom;
 import java.security.spec.AlgorithmParameterSpec;
+
+import com.tencent.kona.crypto.CryptoInsts;
+import com.tencent.kona.ssl.SSLInsts;
+import com.tencent.kona.sun.security.internal.spec.TlsRsaPremasterSecretParameterSpec;
+import com.tencent.kona.sun.security.util.KeyUtil;
 
 /**
  * TLCP static SM2 key exchange.
@@ -63,10 +88,11 @@ final class SM2KeyExchange {
         @SuppressWarnings("deprecation")
         static SM2PremasterSecret createPremasterSecret(
                 ClientHandshakeContext chc) throws GeneralSecurityException {
-            String algorithm = "TlcpSM2PremasterSecret";
+            String algorithm = chc.negotiatedProtocol.useTLS12PlusSpec() ?
+                    "SunTls12RsaPremasterSecret" : "SunTlsRsaPremasterSecret";
             KeyGenerator kg = SSLInsts.getKeyGenerator(algorithm);
-            TlcpSM2PremasterSecretParameterSpec spec =
-                    new TlcpSM2PremasterSecretParameterSpec(
+            TlsRsaPremasterSecretParameterSpec spec =
+                    new TlsRsaPremasterSecretParameterSpec(
                             chc.clientHelloVersion,
                             chc.negotiatedProtocol.id);
             kg.init(spec, chc.sslContext.getSecureRandom());
@@ -80,20 +106,20 @@ final class SM2KeyExchange {
                 throws GeneralSecurityException {
 
             byte[] encoded = null;
-            boolean needFailover = false;
+            boolean needFailover;
             Cipher cipher = CryptoInsts.getCipher("SM2");
             try {
                 // Try UNWRAP_MODE mode firstly.
                 cipher.init(Cipher.UNWRAP_MODE, privateKey,
-                        new TlcpSM2PremasterSecretParameterSpec(
+                        new TlsRsaPremasterSecretParameterSpec(
                                 shc.clientHelloVersion,
                                 shc.negotiatedProtocol.id),
                                 shc.sslContext.getSecureRandom());
 
                 // The provider selection can be delayed, please don't call
                 // any Cipher method before the call to Cipher.init().
-//                String providerName = cipher.getProvider().getName();
-//                needFailover = !KeyUtil.isOracleJCEProvider(providerName);
+                String providerName = cipher.getProvider().getName();
+                needFailover = !KeyUtil.isOracleJCEProvider(providerName);
             } catch (InvalidKeyException | UnsupportedOperationException iue) {
                 if (SSLLogger.isOn && SSLLogger.isOn("ssl,handshake")) {
                     SSLLogger.warning("The Cipher provider "
@@ -128,7 +154,7 @@ final class SM2KeyExchange {
             } else {
                 // the cipher should have been initialized
                 preMaster = (SecretKey)cipher.unwrap(encrypted,
-                        "TlcpSM2PremasterSecret", Cipher.SECRET_KEY);
+                        "TlsRsaPremasterSecret", Cipher.SECRET_KEY);
             }
 
             return new SM2PremasterSecret(preMaster);
@@ -170,13 +196,10 @@ final class SM2KeyExchange {
             }
 
             try {
-                String s = clientVersion == ProtocolVersion.TLCP11.id
-                        ? "Tlcp11PremasterSecret"
-                        : ((clientVersion >= ProtocolVersion.TLS12.id)
-                                ? "SunTls12RsaPremasterSecret"
-                                : "SunTlsRsaPremasterSecret");
+                String s = ((clientVersion >= ProtocolVersion.TLS12.id) ?
+                        "SunTls12RsaPremasterSecret" : "SunTlsRsaPremasterSecret");
                 KeyGenerator kg = CryptoInsts.getKeyGenerator(s);
-                kg.init(new TlcpSM2PremasterSecretParameterSpec(
+                kg.init(new TlsRsaPremasterSecretParameterSpec(
                         clientVersion, serverVersion, encodedSecret),
                         generator);
                 return kg.generateKey();

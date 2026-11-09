@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2000, 2020, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2000, 2023, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -246,7 +246,7 @@ class BasicChecker extends PKIXCertPathChecker {
             debug.println("BasicChecker.updateState issuer: " +
                     currCert.getIssuerX500Principal().toString() + "; subject: " +
                     currCert.getSubjectX500Principal() + "; serial#: " +
-                    currCert.getSerialNumber().toString());
+                    Debug.toString(currCert.getSerialNumber()));
         }
         if (PKIX.isDSAPublicKeyWithoutParams(cKey)) {
             // cKey needs to inherit DSA parameters from prev key
@@ -268,7 +268,7 @@ class BasicChecker extends PKIXCertPathChecker {
      * for this operation
      */
     static PublicKey makeInheritedParamsKey(PublicKey keyValueKey,
-                                            PublicKey keyParamsKey) throws CertPathValidatorException
+            PublicKey keyParamsKey) throws CertPathValidatorException
     {
         if (!(keyValueKey instanceof DSAPublicKey) ||
                 !(keyParamsKey instanceof DSAPublicKey))

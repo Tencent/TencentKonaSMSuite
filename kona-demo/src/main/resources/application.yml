@@ -1,8 +1,29 @@
+#
+# Copyright (C) 2023, 2024, Tencent. All rights reserved.
+# DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+#
+# This code is free software; you can redistribute it and/or modify it
+# under the terms of the GNU General Public License version 2 only, as
+# published by the Free Software Foundation.
+#
+# This code is distributed in the hope that it will be useful, but WITHOUT
+# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+# FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+# version 2 for more details (a copy is included in the LICENSE file that
+# accompanied this code).
+#
+# You should have received a copy of the GNU General Public License version
+# 2 along with this work; if not, write to the Free Software Foundation,
+# Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+#
+
 server:
   port: 8443
 
   ssl:
     enabled: true
+
+    provider: Kona
 
     trust-store-provider: Kona
     trust-store-type: PKCS12
@@ -14,8 +35,11 @@ server:
     key-store: classpath:ssl/keystore.p12
     key-store-password: keystorepass
 
-    # This context protocol supports TLCPv1.1, TLSv1.3 and TLSv1.2
+    # This context protocol supports TLCPv1.1, TLSv1.3 and TLSv1.2,
+    # and will take the providers from TencentKonaSMSuite to work.
     protocol: TLCP
+
+    client-auth-enabled: false
 
   http2:
     enabled: true

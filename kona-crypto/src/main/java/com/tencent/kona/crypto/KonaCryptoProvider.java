@@ -1,14 +1,30 @@
+/*
+ * Copyright (C) 2022, 2025, Tencent. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation. Tencent designates
+ * this particular file as subject to the "Classpath" exception as provided
+ * in the LICENSE file that accompanied this code.
+ *
+ * This code is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License version 2 for more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program; if not, write to the Free Software Foundation, Inc.,
+ * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
 package com.tencent.kona.crypto;
 
 import com.tencent.kona.sun.security.rsa.SunRsaSignEntries;
-import com.tencent.kona.sun.security.util.CurveDB;
-import com.tencent.kona.sun.security.util.NamedCurve;
 
 import java.security.AccessController;
 import java.security.PrivilegedAction;
 import java.security.Provider;
-import java.util.Collection;
-import java.util.regex.Pattern;
 
 /**
  * The Kona Crypto Provider.
@@ -22,6 +38,8 @@ public class KonaCryptoProvider extends Provider {
     private static final String INFO = "Kona crypto provider "
             + "(implements SM2, SM3 and SM4 algorithms)";
 
+    private static volatile KonaCryptoProvider instance = null;
+
     public KonaCryptoProvider() {
         super(NAME, VERSION_NUM, INFO);
 
@@ -33,13 +51,18 @@ public class KonaCryptoProvider extends Provider {
                 });
     }
 
-    private static void putEntries(Provider provider) {
+    static void putEntries(Provider provider) {
+        putSMEntries(provider);
+        putSMPBES2Entries(provider);
+        putECEntries(provider);
         SunRsaSignEntries.putEntries(provider);
+    }
 
+    private static void putSMEntries(Provider provider) {
+        provider.put("Cipher.SM4 SupportedPaddings", "NOPADDING|PKCS7PADDING");
+        provider.put("Cipher.SM4 SupportedModes", "CBC|CTR|ECB|GCM");
         provider.put("Cipher.SM4",
                 "com.tencent.kona.crypto.provider.SM4Cipher$General");
-        provider.put("Cipher.SM4 SupportedModes", "CBC|CTR|ECB");
-        provider.put("Cipher.SM4 SupportedPaddings", "NOPADDING|PKCS7PADDING");
         provider.put("Cipher.SM4/GCM/NoPadding",
                 "com.tencent.kona.crypto.provider.GaloisCounterMode$SM4");
         provider.put("AlgorithmParameters.SM4",
@@ -52,33 +75,45 @@ public class KonaCryptoProvider extends Provider {
         provider.put("Alg.Alias.MessageDigest.OID.1.2.156.10197.1.401", "SM3");
         provider.put("MessageDigest.SM3",
                 "com.tencent.kona.crypto.provider.SM3MessageDigest");
-        provider.put("Mac.SM3HMac",
-                "com.tencent.kona.crypto.provider.SM3HMac");
         provider.put("Mac.HmacSM3",
                 "com.tencent.kona.crypto.provider.SM3HMac");
-        provider.put("KeyGenerator.SM3HMac",
+        provider.put("Alg.Alias.Mac.SM3HMac", "HmacSM3");
+        provider.put("KeyGenerator.HmacSM3",
                 "com.tencent.kona.crypto.provider.SM3HMacKeyGenerator");
+        provider.put("Alg.Alias.KeyGenerator.SM3HMac", "HmacSM3");
 
         provider.put("Alg.Alias.Cipher.OID.1.2.156.10197.1.301", "SM2");
-        provider.put("Alg.Alias.Signature.OID.1.2.156.10197.1.501", "SM3withSM2");
+        provider.put("Alg.Alias.Signature.OID.1.2.156.10197.1.501", "SM2");
         provider.put("KeyPairGenerator.SM2",
                 "com.tencent.kona.crypto.provider.SM2KeyPairGenerator");
-        provider.put("KeyFactory.SM2", "com.tencent.kona.crypto.provider.SM2KeyFactory");
         provider.put("Cipher.SM2", "com.tencent.kona.crypto.provider.SM2Cipher");
         provider.put("Signature.SM2", "com.tencent.kona.crypto.provider.SM2Signature");
-        provider.put("Signature.SM3withSM2", "com.tencent.kona.crypto.provider.SM2Signature");
+        provider.put("Alg.Alias.Signature.SM3withSM2", "SM2");
         provider.put("KeyAgreement.SM2", "com.tencent.kona.crypto.provider.SM2KeyAgreement");
+        provider.put("KeyFactory.SM2", "com.tencent.kona.crypto.provider.SM2KeyFactory");
+    }
 
+    static void putSMPBES2Entries(Provider provider) {
         // PBES2 on SM
         provider.put("AlgorithmParameters.PBES2",
                 "com.tencent.kona.crypto.provider.PBES2Parameters$General");
-        provider.put("AlgorithmParameters.PBESWithHmacSM3AndSM4",
+        provider.put("AlgorithmParameters.PBEWithHmacSM3AndSM4",
                 "com.tencent.kona.crypto.provider.PBES2Parameters$HmacSM3AndSM4");
+        provider.put("Alg.Alias.AlgorithmParameters.PBEWithHmacSM3AndSM4_128",
+                "PBEWithHmacSM3AndSM4");
+        provider.put("Mac.HmacPBESM3",
+                "com.tencent.kona.crypto.provider.HmacPKCS12PBE_SM3");
         provider.put("SecretKeyFactory.PBEWithHmacSM3AndSM4",
                 "com.tencent.kona.crypto.provider.PBEKeyFactory$PBEWithHmacSM3AndSM4");
+        provider.put("Alg.Alias.SecretKeyFactory.PBEWithHmacSM3AndSM4_128",
+                "PBEWithHmacSM3AndSM4");
         provider.put("Cipher.PBEWithHmacSM3AndSM4",
                 "com.tencent.kona.crypto.provider.PBES2Core$HmacSM3AndSM4");
+        provider.put("Alg.Alias.Cipher.PBEWithHmacSM3AndSM4_128",
+                "PBEWithHmacSM3AndSM4");
+    }
 
+    static void putECEntries(Provider provider) {
         /*
          * Algorithm Parameter engine
          */
@@ -86,34 +121,6 @@ public class KonaCryptoProvider extends Provider {
         provider.put("AlgorithmParameters.EC",
                 "com.tencent.kona.sun.security.util.ECParameters");
         provider.put("Alg.Alias.AlgorithmParameters.EllipticCurve", "EC");
-
-        // "AlgorithmParameters.EC SupportedCurves" prop used by unit test
-        boolean firstCurve = true;
-        StringBuilder names = new StringBuilder();
-        Pattern nameSplitPattern = Pattern.compile(CurveDB.SPLIT_PATTERN);
-
-        Collection<? extends NamedCurve> supportedCurves =
-                CurveDB.getSupportedCurves();
-        for (NamedCurve namedCurve : supportedCurves) {
-            if (!firstCurve) {
-                names.append("|");
-            } else {
-                firstCurve = false;
-            }
-
-            names.append("[");
-
-            String[] commonNames = nameSplitPattern.split(namedCurve.getName());
-            for (String commonName : commonNames) {
-                names.append(commonName.trim());
-                names.append(",");
-            }
-
-            names.append(namedCurve.getObjectId());
-            names.append("]");
-        }
-
-        provider.put("AlgorithmParameters.EC SupportedCurves", names.toString());
 
         provider.put("KeyFactory.EC",
                 "com.tencent.kona.sun.security.ec.ECKeyFactory");
@@ -176,5 +183,12 @@ public class KonaCryptoProvider extends Provider {
          */
         provider.put("KeyAgreement.ECDH", "com.tencent.kona.sun.security.ec.ECDHKeyAgreement");
         provider.put("KeyAgreement.ECDH SupportedKeyClasses", ecKeyClasses);
+    }
+
+    public static KonaCryptoProvider instance() {
+        if (instance == null) {
+            instance = new KonaCryptoProvider();
+        }
+        return instance;
     }
 }

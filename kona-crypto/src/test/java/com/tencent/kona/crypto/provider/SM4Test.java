@@ -1,7 +1,26 @@
+/*
+ * Copyright (C) 2022, 2026, Tencent. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License version 2 only, as
+ * published by the Free Software Foundation.
+ *
+ * This code is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * version 2 for more details (a copy is included in the LICENSE file that
+ * accompanied this code).
+ *
+ * You should have received a copy of the GNU General Public License version
+ * 2 along with this work; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
 package com.tencent.kona.crypto.provider;
 
+import com.tencent.kona.crypto.KonaCryptoNativeOneShotProvider;
 import com.tencent.kona.crypto.TestUtils;
-import com.tencent.kona.crypto.spec.SM4KeySpec;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -13,6 +32,7 @@ import javax.crypto.CipherOutputStream;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SealedObject;
 import javax.crypto.SecretKey;
+import javax.crypto.ShortBufferException;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
@@ -35,7 +55,7 @@ import java.security.spec.AlgorithmParameterSpec;
 
 import static com.tencent.kona.crypto.CryptoUtils.toBytes;
 import static com.tencent.kona.crypto.TestUtils.PROVIDER;
-import static com.tencent.kona.crypto.TestUtils.checkISE;
+import static com.tencent.kona.crypto.util.Constants.SM4_GCM_IV_LEN;
 import static com.tencent.kona.crypto.util.Constants.SM4_GCM_TAG_LEN;
 
 /**
@@ -44,8 +64,9 @@ import static com.tencent.kona.crypto.util.Constants.SM4_GCM_TAG_LEN;
 public class SM4Test {
 
     private static final byte[] KEY = toBytes("0123456789abcdef0123456789abcdef");
-    private static final byte[] IV = toBytes("00000000000000000000000000000000");
-    private static final byte[] GCM_IV = toBytes("000000000000000000000000");
+    private static final byte[] IV = toBytes("00000000000000000000000000000001");
+    private static final byte[] GCM_IV = toBytes("000000000000000000000001");
+    private static final byte[] ALT_GCM_IV = toBytes("000000000000000000000002");
     private static final byte[] AAD = toBytes("616263");
 
     private static final byte[] MESSAGE = toBytes(
@@ -85,11 +106,11 @@ public class SM4Test {
                         new IvParameterSpec(iv_12)));
 
         Cipher cipherGCM = Cipher.getInstance("SM4/GCM/NoPadding", PROVIDER);
+        Assertions.assertThrows(InvalidAlgorithmParameterException.class,
+                () -> cipherGCM.init(Cipher.ENCRYPT_MODE, secretKey,
+                        new IvParameterSpec(iv_16)));
         cipherGCM.init(Cipher.ENCRYPT_MODE, secretKey,
                 new GCMParameterSpec(SM4_GCM_TAG_LEN * 8, iv_12));
-//        Assertions.assertThrows(InvalidAlgorithmParameterException.class,
-//                () -> cipherGCM.init(Cipher.ENCRYPT_MODE, secretKey,
-//                        new GCMParameterSpec(SM4_GCM_TAG_LEN * 8, iv_16)));
     }
 
     @Test
@@ -121,6 +142,45 @@ public class SM4Test {
     }
 
     @Test
+    public void testKATWithByteBuffer() throws Exception {
+        byte[] message = toBytes("0123456789abcdeffedcba9876543210");
+        byte[] key = toBytes("0123456789abcdeffedcba9876543210");
+        byte[] expectedCiphertext = toBytes("681edf34d206965e86b3e94f536e4246");
+
+        SecretKey secretKey = new SecretKeySpec(key, "SM4");
+        Cipher cipher = Cipher.getInstance("SM4/ECB/NoPadding", PROVIDER);
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey);
+
+        ByteBuffer plaintext = ByteBuffer.wrap(message);
+        ByteBuffer ciphertext = ByteBuffer.allocate(message.length);
+
+        cipher.doFinal(plaintext, ciphertext);
+        Assertions.assertArrayEquals(expectedCiphertext, ciphertext.array());
+
+        plaintext.flip();
+        ciphertext.flip();
+        ByteBuffer cleartext = ByteBuffer.allocate(message.length);
+        cipher.init(Cipher.DECRYPT_MODE, secretKey);
+        cipher.doFinal(ciphertext, cleartext);
+        Assertions.assertArrayEquals(message, cleartext.array());
+
+        // Without SM4 key factory
+        secretKey = new SecretKeySpec(key, "SM4");
+
+        plaintext.flip();
+        ciphertext.flip();
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey);
+        cipher.doFinal(plaintext, ciphertext);
+        Assertions.assertArrayEquals(expectedCiphertext, ciphertext.array());
+
+        ciphertext.flip();
+        cleartext.flip();
+        cipher.init(Cipher.DECRYPT_MODE, secretKey);
+        cipher.doFinal(ciphertext, cleartext);
+        Assertions.assertArrayEquals(message, cleartext.array());
+    }
+
+    @Test
     public void testEmpty() throws Exception {
         byte[] key = toBytes("0123456789abcdeffedcba9876543210");
 
@@ -134,6 +194,83 @@ public class SM4Test {
         cipher.init(Cipher.DECRYPT_MODE, keySpec);
         byte[] cleartext = cipher.doFinal(ciphertext);
         Assertions.assertArrayEquals(TestUtils.EMPTY, cleartext);
+    }
+
+    @Test
+    public void testEmptyWithByteBuffer() throws Exception {
+        byte[] key = toBytes("0123456789abcdeffedcba9876543210");
+
+        SecretKeySpec keySpec = new SecretKeySpec(key, "SM4");
+
+        ByteBuffer plaintext = ByteBuffer.allocate(0);
+        ByteBuffer ciphertext = ByteBuffer.allocate(64);
+        Cipher cipher = Cipher.getInstance("SM4/ECB/NoPadding", PROVIDER);
+        cipher.init(Cipher.ENCRYPT_MODE, keySpec);
+        cipher.doFinal(plaintext, ciphertext);
+        Assertions.assertEquals(0, ciphertext.position());
+
+        ciphertext.flip();
+        ByteBuffer cleartext = ByteBuffer.allocate(64);
+        cipher.init(Cipher.DECRYPT_MODE, keySpec);
+        cipher.doFinal(plaintext, cleartext);
+        Assertions.assertEquals(0, cleartext.position());
+    }
+
+    @Test
+    public void testNull() throws Exception {
+        byte[] key = toBytes("0123456789abcdeffedcba9876543210");
+
+        SecretKeySpec keySpec = new SecretKeySpec(key, "SM4");
+
+        Cipher cipher = Cipher.getInstance("SM4/ECB/NoPadding", PROVIDER);
+        cipher.init(Cipher.ENCRYPT_MODE, keySpec);
+        Assertions.assertThrows(
+                IllegalArgumentException.class,
+                () -> cipher.doFinal(null));
+
+        cipher.init(Cipher.DECRYPT_MODE, keySpec);
+        Assertions.assertThrows(
+                IllegalArgumentException.class,
+                () -> cipher.doFinal(null));
+    }
+
+    @Test
+    public void testNoSpace() throws Exception {
+        byte[] key = toBytes("0123456789abcdeffedcba9876543210");
+
+        SecretKeySpec keySpec = new SecretKeySpec(key, "SM4");
+
+        ByteBuffer plaintext = ByteBuffer.wrap(MESSAGE);
+
+        Cipher cipher = Cipher.getInstance("SM4/ECB/NoPadding", PROVIDER);
+        cipher.init(Cipher.ENCRYPT_MODE, keySpec);
+        Assertions.assertThrows(
+                ShortBufferException.class,
+                () -> cipher.doFinal(plaintext, ByteBuffer.allocate(MESSAGE.length - 1)));
+
+        ByteBuffer ciphertext = ByteBuffer.allocate(MESSAGE.length);
+        cipher.init(Cipher.DECRYPT_MODE, keySpec);
+        Assertions.assertThrows(
+                ShortBufferException.class,
+                () -> cipher.doFinal(ciphertext, ByteBuffer.allocate(MESSAGE.length - 1)));
+    }
+
+    @Test
+    public void testNullWithByteBuffer() throws Exception {
+        byte[] key = toBytes("0123456789abcdeffedcba9876543210");
+
+        SecretKeySpec keySpec = new SecretKeySpec(key, "SM4");
+
+        Cipher cipher = Cipher.getInstance("SM4/ECB/NoPadding", PROVIDER);
+        cipher.init(Cipher.ENCRYPT_MODE, keySpec);
+        Assertions.assertThrows(
+                IllegalArgumentException.class,
+                () -> cipher.doFinal(null, null));
+
+        cipher.init(Cipher.DECRYPT_MODE, keySpec);
+        Assertions.assertThrows(
+                IllegalArgumentException.class,
+                () -> cipher.doFinal(null, null));
     }
 
     @Test
@@ -503,6 +640,78 @@ public class SM4Test {
     }
 
     @Test
+    public void testReuse() throws Exception {
+        if (PROVIDER instanceof KonaCryptoNativeOneShotProvider) {
+            System.out.println("SM4OneShotCipher cannot be reused");
+            return;
+        }
+
+        testReuse("SM4/CBC/NoPadding", new IvParameterSpec(IV));
+        testReuse("SM4/CBC/PKCS7Padding", new IvParameterSpec(IV));
+        testReuse("SM4/CTR/NoPadding", new IvParameterSpec(IV));
+        testReuse("SM4/ECB/NoPadding", null);
+        testReuse("SM4/ECB/PKCS7Padding", null);
+    }
+
+    private void testReuse(String algorithm,
+            AlgorithmParameterSpec paramSpec) throws Exception {
+        byte[] message1 = "0123456789abcdef".getBytes();
+        byte[] message2 = "0123456789ABCDEF".getBytes();
+
+        SecretKey secretKey = new SecretKeySpec(KEY, "SM4");
+
+        Cipher cipher = Cipher.getInstance(algorithm, PROVIDER);
+
+        if (paramSpec != null) {
+            cipher.init(Cipher.ENCRYPT_MODE, secretKey, paramSpec);
+        } else {
+            cipher.init(Cipher.ENCRYPT_MODE, secretKey);
+        }
+        byte[] ciphertext1 = cipher.doFinal(message1);
+        byte[] ciphertext2 = cipher.doFinal(message2);
+
+        if (paramSpec != null) {
+            cipher.init(Cipher.DECRYPT_MODE, secretKey, paramSpec);
+        } else {
+            cipher.init(Cipher.DECRYPT_MODE, secretKey);
+        }
+        byte[] cleartext1 = cipher.doFinal(ciphertext1);
+        byte[] cleartext2 = cipher.doFinal(ciphertext2);
+
+        Assertions.assertArrayEquals(message1, cleartext1);
+        Assertions.assertArrayEquals(message2, cleartext2);
+    }
+
+    @Test
+    public void testReuseGCM() throws Exception {
+        byte[] message1 = "0123456789abcdef".getBytes();
+        byte[] message2 = "0123456789ABCDEF".getBytes();
+
+        SecretKey secretKey = new SecretKeySpec(KEY, "SM4");
+
+        Cipher cipher = Cipher.getInstance("SM4/GCM/NoPadding", PROVIDER);
+
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey,
+                new GCMParameterSpec(SM4_GCM_TAG_LEN * 8, GCM_IV));
+        byte[] ciphertext1 = cipher.doFinal(message1);
+
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey,
+                new GCMParameterSpec(SM4_GCM_TAG_LEN * 8, ALT_GCM_IV));
+        byte[] ciphertext2 = cipher.doFinal(message2);
+
+        cipher.init(Cipher.DECRYPT_MODE, secretKey,
+                new GCMParameterSpec(SM4_GCM_TAG_LEN * 8, GCM_IV));
+        byte[] cleartext1 = cipher.doFinal(ciphertext1);
+
+        cipher.init(Cipher.DECRYPT_MODE, secretKey,
+                new GCMParameterSpec(SM4_GCM_TAG_LEN * 8, ALT_GCM_IV));
+        byte[] cleartext2 = cipher.doFinal(ciphertext2);
+
+        Assertions.assertArrayEquals(message1, cleartext1);
+        Assertions.assertArrayEquals(message2, cleartext2);
+    }
+
+    @Test
     public void testReusedIv4GCMCipher() throws Exception {
         SecretKey secretKey = new SecretKeySpec(KEY, "SM4");
         GCMParameterSpec paramSpec = new GCMParameterSpec(
@@ -513,7 +722,7 @@ public class SM4Test {
         Cipher cipher = Cipher.getInstance("SM4/GCM/NoPadding", PROVIDER);
         cipher.init(Cipher.ENCRYPT_MODE, secretKey, paramSpec);
         // Init encrypter with same key and IV is NOT acceptable.
-        TestUtils.checkThrowable(
+        Assertions.assertThrows(
                 InvalidAlgorithmParameterException.class,
                 () -> cipher.init(Cipher.ENCRYPT_MODE, secretKey, paramSpec));
         cipher.init(Cipher.ENCRYPT_MODE, secretKey, altParamSpec);
@@ -526,6 +735,26 @@ public class SM4Test {
         byte[] cleartext = cipher.doFinal(ciphertext);
 
         Assertions.assertArrayEquals(MESSAGE, cleartext);
+    }
+
+    @Test
+    public void testGCMWithBadTag() throws Exception {
+        SecretKey secretKey = new SecretKeySpec(KEY, "SM4");
+        GCMParameterSpec paramSpec = new GCMParameterSpec(
+                SM4_GCM_TAG_LEN * 8, GCM_IV);
+
+        Cipher cipher = Cipher.getInstance("SM4/GCM/NoPadding", PROVIDER);
+
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey, paramSpec);
+        byte[] ciphertext = cipher.doFinal(MESSAGE);
+
+        // Change the tag bytes
+        ciphertext[ciphertext.length - 1] = 0x00;
+        ciphertext[ciphertext.length - 2] = 0x00;
+
+        cipher.init(Cipher.DECRYPT_MODE, secretKey, paramSpec);
+        Assertions.assertThrows(AEADBadTagException.class,
+                () -> cipher.doFinal(ciphertext));
     }
 
     @Test
@@ -566,7 +795,7 @@ public class SM4Test {
                                 AlgorithmParameterSpec paramSpec,
                                 byte[] data, boolean segmented)
             throws Exception {
-        SecretKey secretKey = new SM4KeySpec(KEY);
+        SecretKey secretKey = new SecretKeySpec(KEY, "SM4");
         Cipher cipher = Cipher.getInstance(algorithm, PROVIDER);
         if (paramSpec != null) {
             cipher.init(opmode, secretKey, paramSpec);
@@ -642,34 +871,31 @@ public class SM4Test {
 
     @Test
     public void testUpdateAADExceptionEncUpdate() {
-        checkISE(() -> testUpdateAADException(Cipher.ENCRYPT_MODE, true));
-        checkISE(() -> testUpdateAADException(Cipher.ENCRYPT_MODE, false));
-        checkISE(() -> testUpdateAADException(Cipher.DECRYPT_MODE, true));
-//        checkISE(() -> testUpdateAADException(Cipher.DECRYPT_MODE, false));
+        Assertions.assertThrows(IllegalStateException.class,
+                () -> testUpdateAADException(Cipher.ENCRYPT_MODE, true));
+        Assertions.assertThrows(IllegalStateException.class,
+                () -> testUpdateAADException(Cipher.ENCRYPT_MODE, false));
+        Assertions.assertThrows(IllegalStateException.class,
+                () -> testUpdateAADException(Cipher.DECRYPT_MODE, true));
+        Assertions.assertThrows(AEADBadTagException.class,
+                () -> testUpdateAADException(Cipher.DECRYPT_MODE, false));
     }
 
-    private void testUpdateAADException(int opmode, boolean doUpdate) {
-        try {
-            SecretKey secretKey = new SecretKeySpec(KEY, "SM4");
-            GCMParameterSpec paramSpec = new GCMParameterSpec(
-                    SM4_GCM_TAG_LEN * 8, GCM_IV);
-            Cipher cipher = Cipher.getInstance("SM4/GCM/NoPadding", PROVIDER);
+    private void testUpdateAADException(int opmode, boolean doUpdate)
+            throws Exception {
+        SecretKey secretKey = new SecretKeySpec(KEY, "SM4");
+        GCMParameterSpec paramSpec = new GCMParameterSpec(
+                SM4_GCM_TAG_LEN * 8, GCM_IV);
+        Cipher cipher = Cipher.getInstance("SM4/GCM/NoPadding", PROVIDER);
 
-            cipher.init(opmode, secretKey, paramSpec);
-            cipher.updateAAD(AAD);
-            if (doUpdate) {
-                cipher.update(MESSAGE);
-            } else {
-                cipher.doFinal();
-            }
-            cipher.updateAAD(AAD); // It should throw IllegalStateException
-        } catch (Exception e) {
-            if (e instanceof IllegalStateException) {
-                throw (IllegalStateException) e;
-            } else {
-                throw new RuntimeException("test run fail", e);
-            }
+        cipher.init(opmode, secretKey, paramSpec);
+        cipher.updateAAD(AAD);
+        if (doUpdate) {
+            cipher.update(MESSAGE);
+        } else {
+            cipher.doFinal();
         }
+        cipher.updateAAD(AAD);
     }
 
     @Test
@@ -710,7 +936,7 @@ public class SM4Test {
     @Test
     public void testSealedObject() throws Exception {
         KeyPairGenerator keyPairGen
-                = KeyPairGenerator.getInstance("SM2", PROVIDER);
+                = KeyPairGenerator.getInstance("EC", PROVIDER);
         keyPairGen.initialize(256);
         KeyPair keyPair = keyPairGen.generateKeyPair();
 
@@ -722,7 +948,7 @@ public class SM4Test {
         Cipher cipher = Cipher.getInstance("SM4/CBC/PKCS7Padding", PROVIDER);
         cipher.init(Cipher.ENCRYPT_MODE, secretKey);
 
-        // Seal the SM2 private key
+        // Seal the private key
         SealedObject sealed = new SealedObject(keyPair.getPrivate(), cipher);
 
         // Serialize
@@ -843,5 +1069,34 @@ public class SM4Test {
                 SM4_GCM_TAG_LEN * 8, GCM_IV));
         Assertions.assertEquals(31, cipherGCMNoPadding.getOutputSize(15));
         Assertions.assertEquals(32, cipherGCMNoPadding.getOutputSize(16));
+    }
+
+    // Re-initializing a Cipher (optionally feeding data) without ever calling
+    // doFinal must release the context created by the previous init. A missing
+    // explicit close on re-init would leak a native context until the cipher
+    // object itself is GC'd. This drives many re-inits and verifies the cipher
+    // still produces correct output.
+    @Test
+    public void testRepeatedReinitWithoutDoFinal() throws Exception {
+        SecretKey key = new SecretKeySpec(KEY, "SM4");
+        IvParameterSpec ivParamSpec = new IvParameterSpec(IV);
+
+        Cipher cipher = Cipher.getInstance("SM4/CBC/PKCS7Padding", PROVIDER);
+        for (int i = 0; i < 10000; i++) {
+            cipher.init(Cipher.ENCRYPT_MODE, key, ivParamSpec);
+            // Feed data but deliberately skip doFinal, then re-init.
+            cipher.update(MESSAGE);
+        }
+
+        // After all the abandoned re-inits, a full encrypt/decrypt round-trip
+        // must still work.
+        cipher.init(Cipher.ENCRYPT_MODE, key, ivParamSpec);
+        byte[] ciphertext = cipher.doFinal(MESSAGE);
+
+        Cipher decrypter = Cipher.getInstance("SM4/CBC/PKCS7Padding", PROVIDER);
+        decrypter.init(Cipher.DECRYPT_MODE, key, ivParamSpec);
+        byte[] plaintext = decrypter.doFinal(ciphertext);
+
+        Assertions.assertArrayEquals(MESSAGE, plaintext);
     }
 }

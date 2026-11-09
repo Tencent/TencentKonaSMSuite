@@ -1,3 +1,22 @@
+/*
+ * Copyright (C) 2022, 2024, Tencent. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License version 2 only, as
+ * published by the Free Software Foundation.
+ *
+ * This code is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * version 2 for more details (a copy is included in the LICENSE file that
+ * accompanied this code).
+ *
+ * You should have received a copy of the GNU General Public License version
+ * 2 along with this work; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
 package com.tencent.kona.pkix;
 
 import com.tencent.kona.TestUtils;
@@ -87,13 +106,13 @@ public class SignatureDemo {
     @Test
     public void testSignature() throws Exception {
         PrivateKey privateKey = privateKey(KEY);
-        Signature signer = Signature.getInstance("SM3withSM2");
+        Signature signer = Signature.getInstance("SM3withSM2", "Kona");
         signer.initSign(privateKey);
         signer.update(DATA);
         byte[] sign = signer.sign();
 
         Certificate certificate = certificate(CERT);
-        Signature verifier = Signature.getInstance("SM3withSM2");
+        Signature verifier = Signature.getInstance("SM3withSM2", "Kona");
         verifier.initVerify(certificate);
         verifier.update(DATA);
         boolean verified = verifier.verify(sign);
@@ -106,7 +125,7 @@ public class SignatureDemo {
         PKCS8EncodedKeySpec privateKeySpec = new PKCS8EncodedKeySpec(
                 Base64.getMimeDecoder().decode(removeBELines(pkcs8PEM)));
         KeyFactory keyFactory = KeyFactory.getInstance(
-                "EC");
+                "EC", "Kona");
         return keyFactory.generatePrivate(privateKeySpec);
     }
 
@@ -118,7 +137,7 @@ public class SignatureDemo {
     private static Certificate certificate(String certPEM)
             throws CertificateException, NoSuchProviderException {
         CertificateFactory certFactory = CertificateFactory.getInstance(
-                "X.509");
+                "X.509", "Kona");
         return certFactory.generateCertificate(
                 new ByteArrayInputStream(certPEM.getBytes(StandardCharsets.UTF_8)));
     }
@@ -127,13 +146,13 @@ public class SignatureDemo {
     @Test
     public void testSignatureWithCustomAPI() throws Exception {
         PrivateKey privateKey = PKIXUtils.getPrivateKey("EC", KEY);
-        Signature signer = Signature.getInstance("SM3withSM2");
+        Signature signer = Signature.getInstance("SM3withSM2", "Kona");
         signer.initSign(privateKey);
         signer.update(DATA);
         byte[] sign = signer.sign();
 
         Certificate certificate = PKIXUtils.getCertificate(CERT);
-        Signature verifier = Signature.getInstance("SM3withSM2");
+        Signature verifier = Signature.getInstance("SM3withSM2", "Kona");
         verifier.initVerify(certificate);
         verifier.update(DATA);
         Assertions.assertTrue(verifier.verify(sign));
