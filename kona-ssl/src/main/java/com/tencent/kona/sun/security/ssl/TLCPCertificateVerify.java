@@ -114,6 +114,10 @@ final class TLCPCertificateVerify {
 
             // opaque signature<0..2^16-1>;
             this.signature = Record.getBytes16(m);
+            if (m.hasRemaining()) {
+                throw shc.conContext.fatal(Alert.DECODE_ERROR,
+                        "Invalid CertificateVerify message: trailing data");
+            }
 
             if (!(PKIXUtils.isSMCert(tlcpCredentials.popSignCert))) {
                 throw shc.conContext.fatal(Alert.HANDSHAKE_FAILURE,

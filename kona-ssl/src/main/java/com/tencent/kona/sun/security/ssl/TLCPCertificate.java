@@ -131,6 +131,12 @@ final class TLCPCertificate {
                 List<byte[]> encodedCerts = new LinkedList<>();
                 while (listLen > 0) {
                     byte[] encodedCert = Record.getBytes24(m);
+                    if (3 + encodedCert.length > listLen) {
+                        throw handshakeContext.conContext.fatal(
+                                Alert.DECODE_ERROR,
+                                "Error parsing certificate message: " +
+                                        "certificate_list length overflow");
+                    }
                     listLen -= (3 + encodedCert.length);
                     encodedCerts.add(encodedCert);
                     int maxAllowedChainLength = handshakeContext.sslConfig.isClientMode ?
@@ -150,6 +156,13 @@ final class TLCPCertificate {
                 this.encodedCertChain = encodedCerts;
             } else {
                 this.encodedCertChain = Collections.emptyList();
+            }
+
+            if (listLen != 0 || m.hasRemaining()) {
+                throw handshakeContext.conContext.fatal(
+                        Alert.DECODE_ERROR,
+                        "Error parsing certificate message: " +
+                                "invalid certificate_list length");
             }
         }
 
