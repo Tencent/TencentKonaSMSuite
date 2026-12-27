@@ -49,6 +49,16 @@ jobs:
       - name: Checkout the source
         uses: actions/checkout@v4
 
+      # The sources are compiled with JDK 8 toolchain.
+      # The runner image may not provide JDK 8, so install it explicitly
+      # and let Gradle detect it via env JAVA_HOME_8_X64.
+      - name: Setup compiling JDK 8
+        uses: actions/setup-java@v5
+        with:
+          java-version: 8
+          distribution: temurin
+          set-default: false
+
       - name: Setup test JDK
         uses: actions/setup-java@v5
         with:
@@ -67,10 +77,10 @@ jobs:
         uses: gradle/actions/setup-gradle@v3
 
       - name: Execute tests with the pure Java crypto
-        run: ./gradlew clean testJavaOnCurrent ${{ matrix.java-version == 25 && format('-PtestJdkVersion=25 -PtestJdkVendor={0}', matrix.java-distribution) || '' }}
+        run: ./gradlew "-Porg.gradle.java.installations.fromEnv=JAVA_HOME_8_X64" clean testJavaOnCurrent ${{ matrix.java-version == 25 && format('-PtestJdkVersion=25 -PtestJdkVendor={0}', matrix.java-distribution) || '' }}
 
       - name: Execute tests with the native crypto
-        run: ./gradlew clean testNativeOnCurrent ${{ matrix.java-version == 25 && format('-PtestJdkVersion=25 -PtestJdkVendor={0}', matrix.java-distribution) || '' }}
+        run: ./gradlew "-Porg.gradle.java.installations.fromEnv=JAVA_HOME_8_X64" clean testNativeOnCurrent ${{ matrix.java-version == 25 && format('-PtestJdkVersion=25 -PtestJdkVendor={0}', matrix.java-distribution) || '' }}
 
       - name: Execute tests with the native OneShot crypto
-        run: ./gradlew clean testNativeOneShotOnCurrent ${{ matrix.java-version == 25 && format('-PtestJdkVersion=25 -PtestJdkVendor={0}', matrix.java-distribution) || '' }}
+        run: ./gradlew "-Porg.gradle.java.installations.fromEnv=JAVA_HOME_8_X64" clean testNativeOneShotOnCurrent ${{ matrix.java-version == 25 && format('-PtestJdkVersion=25 -PtestJdkVendor={0}', matrix.java-distribution) || '' }}

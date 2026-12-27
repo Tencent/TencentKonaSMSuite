@@ -192,6 +192,11 @@ final class ClientHello {
             this.cipherSuites = getCipherSuites(cipherSuiteIds);
 
             this.compressionMethod = Record.getBytes8(m);
+            if (this.compressionMethod.length == 0) {
+                throw handshakeContext.conContext.fatal(
+                        Alert.ILLEGAL_PARAMETER,
+                        "Invalid ClientHello message: no compression method");
+            }
             // In TLS 1.3, use of certain extensions is mandatory.
             if (m.hasRemaining()) {
                 this.extensions =
@@ -199,6 +204,20 @@ final class ClientHello {
             } else {
                 this.extensions = new SSLExtensions(this);
             }
+        }
+
+        static boolean canNegotiateNullCompression(ProtocolVersion protocol,
+                byte[] methods) {
+            if (protocol.useTLS13PlusSpec()) {
+                // RFC 8446 section 4.1.2: exactly one method, null.
+                return Arrays.equals(methods, NULL_COMPRESSION);
+            }
+            for (byte method : methods) {
+                if (method == 0) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         void setHelloCookie(byte[] cookie) {
@@ -823,6 +842,12 @@ final class ClientHello {
                         negotiateProtocol(context, clientHello.clientVersion);
             }
             context.negotiatedProtocol = negotiatedProtocol;
+            if (!ClientHelloMessage.canNegotiateNullCompression(
+                    negotiatedProtocol, clientHello.compressionMethod)) {
+                throw context.conContext.fatal(Alert.ILLEGAL_PARAMETER,
+                        "Invalid ClientHello compression methods for " +
+                                negotiatedProtocol.name);
+            }
             if (SSLLogger.isOn && SSLLogger.isOn("ssl,handshake")) {
                 SSLLogger.fine(
                     "Negotiated protocol version: " + negotiatedProtocol.name);
